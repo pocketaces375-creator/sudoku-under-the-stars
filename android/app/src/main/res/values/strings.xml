@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Sudoku Under the Stars</string>
     <string name="title_activity_main">Sudoku Under the Stars</string>
-    <string name="package_name">com.lucidmind.sudokustars</string>
-    <string name="custom_url_scheme">com.lucidmind.sudokustars</string>
+    <string name="package_name">com.lucidmind.sudokuunderthestars</string>
+    <string name="custom_url_scheme">com.lucidmind.sudokuunderthestars</string>
 </resources>

@@ -1,4 +1,4 @@
-package com.lucidmind.sudokustars;
+package com.lucidmind.sudokuunderthestars;
 
 import com.getcapacitor.BridgeActivity;
 

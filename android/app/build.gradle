@@ -15,10 +15,10 @@ android {
             }
         }
     }
-    namespace = "com.lucidmind.sudokustars"
+    namespace = "com.lucidmind.sudokuunderthestars"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.lucidmind.sudokustars"
+        applicationId "com.lucidmind.sudokuunderthestars"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
