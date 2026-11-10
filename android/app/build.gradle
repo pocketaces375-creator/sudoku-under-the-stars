@@ -18,10 +18,10 @@ android {
     namespace = "com.lucidmind.sudokuunderthestars"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.lucidmind.sudokuunderthestars"
+        applicationId "com.lucidmind.sudokustars"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
+        versionCode 5
         versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

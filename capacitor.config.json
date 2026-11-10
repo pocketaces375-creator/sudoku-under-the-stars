@@ -1,5 +1,5 @@
 {
-  "appId": "com.lucidmind.sudokuunderthestars",
+  "appId": "com.lucidmind.sudokustars",
   "appName": "Sudoku Under the Stars",
   "webDir": "www",
   "bundledWebRuntime": false,
