@@ -9,8 +9,26 @@ const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const P = {
   bg: '#070d19', ink: '#eef2ff', gold: '#d8b25c', cyan: '#5fe3ff', plasma: '#9ff1ff',
   tilt: '#ff4f8b', dim: 'rgba(238,242,255,0.28)', grid: 'rgba(238,242,255,0.16)', gridBold: 'rgba(238,242,255,0.55)',
-  given: '#f6f0dc', entered: '#8fe8ff', note: 'rgba(238,242,255,0.55)', sel: 'rgba(95,227,255,0.16)', peer: 'rgba(95,227,255,0.06)'
+  given: '#f6f0dc', entered: '#8fe8ff', note: 'rgba(238,242,255,0.55)', sel: 'rgba(95,227,255,0.16)', peer: 'rgba(95,227,255,0.06)',
+  glow: 'rgba(46,88,130,0.35)', glow2: null, gridFill: null
 };
+// ---------------- boards (themes) ----------------
+// 'classic' is free. The other three are one-time purchases (see SHOP below).
+const BASE_P = Object.assign({}, P);
+const BOARDS = [
+  { id: 'classic', product: null, name: 'Classic Night', blurb: 'The original deep-blue sky.', t: {} },
+  { id: 'aurora', product: 'board_aurora', name: 'Aurora', blurb: 'Green and violet northern lights.',
+    t: { bg: '#04131a', glow: 'rgba(40,200,150,0.30)', glow2: 'rgba(150,90,255,0.20)', grid: 'rgba(150,255,210,0.16)', gridBold: 'rgba(110,255,190,0.62)',
+         given: '#eafff5', entered: '#7dffc6', sel: 'rgba(90,255,180,0.18)', peer: 'rgba(90,255,180,0.06)', gridFill: 'rgba(40,200,150,0.04)' } },
+  { id: 'nebula', product: 'board_nebula', name: 'Nebula', blurb: 'Rose and indigo star clouds.',
+    t: { bg: '#120a1f', glow: 'rgba(190,70,190,0.32)', glow2: 'rgba(60,90,230,0.22)', grid: 'rgba(255,200,250,0.15)', gridBold: 'rgba(255,150,220,0.58)',
+         given: '#fdeeff', entered: '#ffa3e2', sel: 'rgba(255,120,210,0.18)', peer: 'rgba(255,120,210,0.06)', gridFill: 'rgba(190,70,190,0.05)' } },
+  { id: 'observatory', product: 'board_observatory', name: 'Observatory', blurb: 'Brass instruments on midnight blue.',
+    t: { bg: '#0a0e16', glow: 'rgba(216,178,92,0.16)', glow2: 'rgba(40,70,120,0.25)', grid: 'rgba(216,178,92,0.20)', gridBold: 'rgba(226,190,110,0.80)',
+         given: '#f7ecd2', entered: '#ffd27a', sel: 'rgba(216,178,92,0.20)', peer: 'rgba(216,178,92,0.07)', gridFill: 'rgba(216,178,92,0.05)' } }
+];
+function themeOf(id) { return BOARDS.find(b => b.id === id) || BOARDS[0]; }
+function applyTheme(id) { Object.assign(P, BASE_P, themeOf(id).t); }
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -59,6 +77,97 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 let progress = store.get('sus.progress', { unlocked: 1, best: {}, done: {}, sound: true });
+
+// ---------------- shop: one-time purchases through Google Play ----------------
+// Easy (1-30) is free forever. Medium and Hard are one-time unlocks; Everything unlocks all.
+// Purchases are remembered on the device (works offline) and re-checked with Google Play when it is reachable.
+// If billing is unavailable nothing crashes: Easy stays playable and locked items say the store is unavailable.
+const PRODUCTS = {
+  unlock_medium: { name: 'Medium constellations', short: 'Medium', price: '$0.99', what: 'Levels 31–60, fewer clues.' },
+  unlock_hard: { name: 'Hard constellations', short: 'Hard', price: '$0.99', what: 'Levels 61–88, the fewest clues.' },
+  board_aurora: { name: 'Aurora board', short: 'Aurora', price: '$0.99', what: 'A board style.' },
+  board_nebula: { name: 'Nebula board', short: 'Nebula', price: '$0.99', what: 'A board style.' },
+  board_observatory: { name: 'Observatory board', short: 'Observatory', price: '$0.99', what: 'A board style.' },
+  bundle_everything: { name: 'Everything', short: 'Everything', price: '$2.99', what: 'Medium + Hard + all 3 boards.' }
+};
+const PRODUCT_IDS = Object.keys(PRODUCTS);
+let owned = store.get('sus.owned', {});
+function has(id) { return !!(owned[id] || owned.bundle_everything); }
+function tierProduct(l) { return l <= 30 ? null : l <= 60 ? 'unlock_medium' : 'unlock_hard'; }
+function tierStart(l) { return l <= 30 ? 1 : l <= 60 ? 31 : 61; }
+function tierOpen(l) { const p = l > NLEVELS ? null : tierProduct(l); return !p || has(p); }
+// Level-by-level progress is kept inside each tier; buying a tier opens its first level.
+function levelOpen(l) {
+  if (l === 89) return argoUnlocked();
+  if (progress.done[l]) return true; // anything already solved stays playable
+  if (!tierOpen(l)) return false;
+  return l <= progress.unlocked || l === tierStart(l) || !!progress.done[l - 1];
+}
+function grant(id) {
+  if (!PRODUCTS[id] || owned[id]) return false;
+  owned[id] = true; store.set('sus.owned', owned); return true;
+}
+const SHOP = {
+  plugin: null, available: false, checked: false, busy: false, msg: '', msgT: 0,
+  priceOf(id) { return (this.prices && this.prices[id]) || PRODUCTS[id].price; },
+  say(m) { this.msg = m; this.msgT = 0; },
+  async init() {
+    try {
+      const C = window.Capacitor;
+      if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.registerPlugin) { this.checked = true; return; }
+      this.plugin = C.registerPlugin('NativePurchases');
+      const r = await this.plugin.isBillingSupported();
+      this.available = !!(r && r.isBillingSupported);
+      if (this.available) {
+        try {
+          const res = await this.plugin.getProducts({ productIdentifiers: PRODUCT_IDS, productType: 'inapp' });
+          this.prices = {};
+          for (const p of (res && res.products) || []) if (p && p.identifier && p.priceString) this.prices[p.identifier] = p.priceString;
+        } catch (e) {}
+        await this.sync(false);
+      }
+    } catch (e) { this.available = false; }
+    this.checked = true;
+  },
+  // Ask Google Play which items this account owns and remember them.
+  async sync(loud) {
+    if (!this.plugin || !this.available) { if (loud) this.say('The Play Store is not available right now. Try again later.'); return; }
+    let found = [];
+    try {
+      const res = await this.plugin.getPurchases({ productType: 'inapp' });
+      for (const tx of (res && res.purchases) || []) {
+        const id = tx && tx.productIdentifier;
+        if (!PRODUCTS[id]) continue;
+        if (tx.purchaseState !== undefined && String(tx.purchaseState) !== '1') continue; // pending or not paid
+        if (grant(id) || loud) found.push(PRODUCTS[id].short);
+        if (tx.isAcknowledged === false && tx.purchaseToken) { try { await this.plugin.acknowledgePurchase({ purchaseToken: tx.purchaseToken }); } catch (e) {} }
+      }
+      if (loud) this.say(found.length ? 'Restored: ' + found.join(', ') + '.' : 'No purchases found for this Google account.');
+    } catch (e) { if (loud) this.say('Could not reach Google Play. Your saved purchases still work.'); }
+  },
+  async restore() {
+    if (this.busy) return; this.busy = true;
+    try { if (this.plugin && this.available) { try { await this.plugin.restorePurchases(); } catch (e) {} } await this.sync(true); }
+    finally { this.busy = false; }
+  },
+  async buy(id) {
+    if (this.busy || has(id)) return;
+    if (!this.plugin || !this.available) { this.say('The Play Store is not available right now. Easy levels still work.'); return; }
+    this.busy = true;
+    try {
+      const tx = await this.plugin.purchaseProduct({ productIdentifier: id, productType: 'inapp', quantity: 1 });
+      if (!tx || tx.purchaseState === undefined || String(tx.purchaseState) === '1') { grant(id); this.say('Thank you! ' + PRODUCTS[id].short + ' is unlocked.'); SFX.unit(); }
+      else this.say('Purchase is pending. It unlocks as soon as Google Play confirms it.');
+    } catch (e) {
+      const m = String((e && (e.code || e.message)) || e);
+      if (/ALREADY_OWNED/i.test(m)) { await this.sync(false); this.say(PRODUCTS[id].short + ' was already yours. Restored.'); }
+      else if (/CANCEL/i.test(m)) this.say('');
+      else if (/pending/i.test(m)) this.say('Purchase is pending. It unlocks as soon as Google Play confirms it.');
+      else this.say('The purchase did not go through. If you were charged, tap Restore purchases.');
+    } finally { this.busy = false; }
+  }
+};
+if (!progress.board || !themeOf(progress.board).product || has(themeOf(progress.board).product)) applyTheme(progress.board || 'classic');
 
 // ---------------- audio (synthesized) ----------------
 let AC = null;
@@ -304,8 +413,9 @@ function drawSky(dt, t) {
   const { W, H } = layout;
   ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H);
   const g = ctx.createRadialGradient(W * 0.5, H * 0.35, 10, W * 0.5, H * 0.35, H * 0.7);
-  g.addColorStop(0, 'rgba(46,88,130,0.35)'); g.addColorStop(1, 'rgba(7,13,25,0)');
+  g.addColorStop(0, P.glow); g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (P.glow2) { const g2 = ctx.createRadialGradient(W * 0.2, H * 0.85, 10, W * 0.2, H * 0.85, H * 0.6); g2.addColorStop(0, P.glow2); g2.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H); }
   for (const s of bgStars) {
     s.y += dt * 4 * s.z; if (s.y > H) s.y -= H;
     const a = 0.25 + 0.55 * s.z * (0.6 + 0.4 * Math.sin(t * 1.5 + s.tw));
@@ -343,6 +453,7 @@ function drawHeader() {
 function drawGrid(t) {
   const { gx, gy, gs, cell } = layout;
   const g = G;
+  if (P.gridFill) { ctx.fillStyle = P.gridFill; ctx.fillRect(gx, gy, gs, gs); }
   // peers + selection
   if (g.sel >= 0) {
     for (let i = 0; i < 81; i++) if (unitsOf(i).some(u => unitsOf(g.sel).includes(u))) { const r = i / 9 | 0, c = i % 9; ctx.fillStyle = P.peer; ctx.fillRect(gx + c * cell, gy + r * cell, cell, cell); }
@@ -559,7 +670,8 @@ function drawWin(dt, t) {
     // buttons
     const by = H - layout.safeB - 96, bw = Math.min(360, W - 48);
     w.buttons = [];
-    if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
+    if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
+    else if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
     else if (G.level === NLEVELS && argoUnlocked() && !progress.done[89]) { button((W - bw) / 2, by, bw, 48, 'A ship is waiting', true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'argo' }); }
     button((W - bw) / 2, by + 58, bw / 2 - 5, 40, 'Play again', false, k); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw / 2 - 5, h: 40, act: 'again' });
     button((W - bw) / 2 + bw / 2 + 5, by + 58, bw / 2 - 5, 40, 'Star map', false, k); w.buttons.push({ x: (W - bw) / 2 + bw / 2 + 5, y: by + 58, w: bw / 2 - 5, h: 40, act: 'map' });
@@ -595,9 +707,11 @@ function drawTitle(t) {
   const bw = Math.min(320, W - 48), by = H - layout.safeB - 150;
   const sv = store.get('sus.save', null);
   mapButtons = [];
-  if (sv) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
+  if (sv && levelOpen(sv.level)) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
   button((W - bw) / 2, by, bw, 50, progress.unlocked > 1 ? 'Star map' : 'Begin with Orion', !sv); mapButtons.push({ x: (W - bw) / 2, y: by, w: bw, h: 50, act: progress.unlocked > 1 ? 'map' : 'start' });
-  button((W - bw) / 2, by + 60, bw, 40, progress.sound ? 'Sound on' : 'Sound off', false); mapButtons.push({ x: (W - bw) / 2, y: by + 60, w: bw, h: 40, act: 'sound' });
+  const hw = bw / 2 - 5;
+  button((W - bw) / 2, by + 60, hw, 40, progress.sound ? 'Sound on' : 'Sound off', false); mapButtons.push({ x: (W - bw) / 2, y: by + 60, w: hw, h: 40, act: 'sound' });
+  button((W - bw) / 2 + hw + 10, by + 60, hw, 40, 'Boards', false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by + 60, w: hw, h: 40, act: 'boards' });
 }
 function drawMap(t) {
   const { W, H, safeT, safeB } = layout;
@@ -606,6 +720,7 @@ function drawMap(t) {
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; const done = Object.keys(progress.done).length; ctx.fillText(`${done} of ${NLEVELS} constellations solved`, 20, safeT + 60);
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.fillText('Back', W - 20, safeT + 40);
   mapButtons = [{ x: W - 80, y: safeT + 16, w: 70, h: 36, act: 'title' }];
+  ctx.fillText('Boards', W - 20, safeT + 62); mapButtons.push({ x: W - 90, y: safeT + 46, w: 80, h: 26, act: 'boards' });
   const cols = W < 420 ? 3 : 4, cw = (W - 40 - (cols - 1) * 10) / cols, ch = cw * 0.92, top = safeT + 84;
   const argoRow = argoUnlocked() ? ch * 0.9 + 16 : 0;
   const maxScroll = Math.max(0, Math.ceil(NLEVELS / cols) * (ch + 10) + argoRow + top - H + safeB + 20);
@@ -614,13 +729,15 @@ function drawMap(t) {
   for (let l = 1; l <= NLEVELS; l++) {
     const r = (l - 1) / cols | 0, c = (l - 1) % cols, x = 20 + c * (cw + 10), y = top + r * (ch + 10) - mapScroll;
     if (y + ch < top - 10 || y > H) continue;
-    const unlocked = l <= progress.unlocked, solved = !!progress.done[l], ab = ORDER[l - 1];
+    const unlocked = levelOpen(l), solved = !!progress.done[l], ab = ORDER[l - 1], forSale = !tierOpen(l) && !solved;
     ctx.fillStyle = solved ? 'rgba(216,178,92,0.10)' : unlocked ? 'rgba(95,227,255,0.07)' : 'rgba(238,242,255,0.03)'; roundRect(x, y, cw, ch, 12); ctx.fill();
     ctx.strokeStyle = solved ? 'rgba(216,178,92,0.5)' : unlocked ? 'rgba(95,227,255,0.35)' : 'rgba(238,242,255,0.08)'; ctx.lineWidth = 1; roundRect(x, y, cw, ch, 12); ctx.stroke();
     const sk = mapSky(ab, cw * 0.62); drawConstellation(sk, x + (cw - sk.size) / 2, y + 6, solved ? 1 : 0, unlocked ? 1 : 0.3, false);
     ctx.textAlign = 'center'; ctx.fillStyle = unlocked ? P.ink : P.dim; ctx.font = `${cw < 100 ? 11 : 12}px ${SERIF}`; ctx.fillText(SKY.C[ab].name, x + cw / 2, y + ch - 20);
-    ctx.fillStyle = P.dim; ctx.font = `10px ${SANS}`; ctx.fillText(unlocked ? (solved ? fmt(progress.best[l]) : tierOf(l)) : 'Locked', x + cw / 2, y + ch - 7);
+    ctx.fillStyle = P.dim; ctx.font = `10px ${SANS}`; ctx.fillText(unlocked ? (solved ? fmt(progress.best[l]) : tierOf(l)) : forSale ? (l === tierStart(l) ? `${tierOf(l)} · Unlock` : `${tierOf(l)} · Locked`) : 'Locked', x + cw / 2, y + ch - 7);
+    if (forSale && l === tierStart(l)) { ctx.strokeStyle = P.gold; ctx.lineWidth = 1.2; roundRect(x, y, cw, ch, 12); ctx.stroke(); }
     if (unlocked) mapButtons.push({ x, y, w: cw, h: ch, act: 'level', level: l });
+    else if (forSale) mapButtons.push({ x, y, w: cw, h: ch, act: 'unlock', product: tierProduct(l) });
   }
   // the ship, reassembled
   if (argoUnlocked()) {
@@ -637,6 +754,91 @@ function drawMap(t) {
   }
   ctx.restore();
 }
+// ---------------- boards & unlock screens ----------------
+let shopBack = 'title', unlockFor = 'unlock_medium';
+function drawBoardPreview(b, x, y, size) {
+  const t = Object.assign({}, BASE_P, b.t);
+  ctx.save(); roundRect(x, y, size, size, 8); ctx.clip();
+  ctx.fillStyle = t.bg; ctx.fillRect(x, y, size, size);
+  const g = ctx.createRadialGradient(x + size / 2, y + size * 0.3, 2, x + size / 2, y + size * 0.3, size);
+  g.addColorStop(0, t.glow); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x, y, size, size);
+  if (t.glow2) { const g2 = ctx.createRadialGradient(x, y + size, 2, x, y + size, size * 0.9); g2.addColorStop(0, t.glow2); g2.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g2; ctx.fillRect(x, y, size, size); }
+  const pad = size * 0.08, gs = size - 2 * pad, c = gs / 9, gx = x + pad, gy = y + pad;
+  if (t.gridFill) { ctx.fillStyle = t.gridFill; ctx.fillRect(gx, gy, gs, gs); }
+  ctx.fillStyle = t.sel; ctx.fillRect(gx + 4 * c, gy + 4 * c, c, c);
+  for (let i = 0; i <= 9; i++) { const bold = i % 3 === 0; ctx.strokeStyle = bold ? t.gridBold : t.grid; ctx.lineWidth = bold ? 1.4 : 0.7; ctx.beginPath(); ctx.moveTo(gx, gy + i * c); ctx.lineTo(gx + gs, gy + i * c); ctx.moveTo(gx + i * c, gy); ctx.lineTo(gx + i * c, gy + gs); ctx.stroke(); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `600 ${c * 0.62}px ${SANS}`;
+  [[0, 0, 5, 1], [1, 3, 7, 1], [2, 7, 3, 0], [4, 4, 9, 0], [5, 1, 2, 1], [6, 6, 8, 1], [7, 2, 4, 0], [8, 8, 1, 1], [3, 5, 6, 1]].forEach(([r, cc, n, given]) => { ctx.fillStyle = given ? t.given : t.entered; ctx.fillText(n, gx + cc * c + c / 2, gy + r * c + c / 2 + 1); });
+  ctx.restore();
+}
+function shopHeader(title, sub) {
+  const { W, safeT } = layout;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; ctx.fillText(title, 20, safeT + 40);
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; ctx.fillText(sub, 20, safeT + 60);
+  ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('Back', W - 20, safeT + 40);
+  mapButtons = [{ x: W - 80, y: safeT + 16, w: 70, h: 36, act: 'back' }];
+}
+function drawBoards(t) {
+  const { W, H, safeT, safeB } = layout;
+  shopHeader('Boards', 'Choose how your puzzle looks.');
+  const top = safeT + 80, bottom = H - safeB - 70, n = BOARDS.length;
+  const ch = Math.max(70, Math.min(124, (bottom - top - (n - 1) * 10) / n)), cw = Math.min(W - 40, 520), x = (W - cw) / 2;
+  BOARDS.forEach((b, k) => {
+    const y = top + k * (ch + 10), inUse = (progress.board || 'classic') === b.id, mine = !b.product || has(b.product);
+    ctx.fillStyle = inUse ? 'rgba(216,178,92,0.10)' : 'rgba(238,242,255,0.05)'; roundRect(x, y, cw, ch, 12); ctx.fill();
+    ctx.strokeStyle = inUse ? P.gold : 'rgba(238,242,255,0.14)'; ctx.lineWidth = 1; roundRect(x, y, cw, ch, 12); ctx.stroke();
+    const ps = ch - 16; drawBoardPreview(b, x + 8, y + 8, ps);
+    const tx = x + ps + 22;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = P.ink; ctx.font = `600 17px ${SERIF}`; ctx.fillText(b.name, tx, y + ch * 0.36);
+    ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(b.blurb, tx, y + ch * 0.36 + 18);
+    const label = inUse ? 'In use' : mine ? 'Use' : `${SHOP.priceOf(b.product)} · one-time`;
+    ctx.fillStyle = inUse ? P.gold : mine ? P.cyan : P.ink; ctx.font = `600 13px ${SANS}`; ctx.fillText(label, tx, y + ch * 0.36 + 40);
+    if (!inUse) mapButtons.push(mine ? { x, y, w: cw, h: ch, act: 'useboard', board: b.id } : { x, y, w: cw, h: ch, act: 'buy', product: b.product });
+  });
+  const bw = Math.min(360, W - 48), hw = bw / 2 - 5, by = H - safeB - 56;
+  button((W - bw) / 2, by, hw, 40, SHOP.busy ? 'Working…' : 'Restore purchases', false); mapButtons.push({ x: (W - bw) / 2, y: by, w: hw, h: 40, act: 'restore' });
+  if (!has('bundle_everything')) { button((W - bw) / 2 + hw + 10, by, hw, 40, `Everything ${SHOP.priceOf('bundle_everything')}`, false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by, w: hw, h: 40, act: 'unlock', product: 'bundle_everything' }); }
+}
+function drawUnlock(t) {
+  const { W, H, safeT, safeB } = layout;
+  const id = unlockFor, pr = PRODUCTS[id];
+  shopHeader(pr.name, 'One-time purchase. No ads, no subscription.');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  let y = safeT + 120;
+  if (id === 'unlock_medium' || id === 'unlock_hard') {
+    const from = id === 'unlock_medium' ? 31 : 61, to = id === 'unlock_medium' ? 60 : NLEVELS;
+    const sk = mapSky(ORDER[from - 1], Math.min(W * 0.5, 180)); drawConstellation(sk, (W - sk.size) / 2, y - 20, 0.5, 1, !REDUCED); y += sk.size + 6;
+    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; ctx.fillText(`${to - from + 1} more constellations, ${from} to ${to}`, W / 2, y); y += 24;
+    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText(`${cluesOf(from)} down to ${cluesOf(to)} clues. Played in order, one after another.`, W / 2, y); y += 22;
+  } else {
+    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; ctx.fillText('Medium + Hard levels and all 3 boards', W / 2, y); y += 24;
+    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('Aurora, Nebula and Observatory. Anything you already own stays yours.', W / 2, y); y += 22;
+  }
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; ctx.fillText('Easy levels 1 to 30 are free forever.', W / 2, y); y += 20;
+  if (SHOP.checked && !SHOP.available) { ctx.fillStyle = P.gold; ctx.fillText('The Play Store is not available on this device right now.', W / 2, y); }
+  const bw = Math.min(360, W - 48), x0 = (W - bw) / 2; let by = H - safeB - 200;
+  if (has(id)) {
+    const lv = id === 'unlock_hard' ? 61 : 31;
+    if (id !== 'bundle_everything') { button(x0, by, bw, 50, `Play ${levelName(lv)}`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'level', level: lv }); }
+    else { button(x0, by, bw, 50, 'Choose a board', true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'boards' }); }
+  } else {
+    button(x0, by, bw, 50, SHOP.busy ? 'Working…' : `Unlock ${pr.short} · ${SHOP.priceOf(id)}`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'buy', product: id });
+    if (id !== 'bundle_everything' && !has('bundle_everything')) { by += 60; button(x0, by, bw, 42, `Or everything · ${SHOP.priceOf('bundle_everything')}`, false); mapButtons.push({ x: x0, y: by, w: bw, h: 42, act: 'unlock', product: 'bundle_everything' }); }
+  }
+  by = H - safeB - 76; const hw = bw / 2 - 5;
+  button(x0, by, hw, 40, 'Restore purchases', false); mapButtons.push({ x: x0, y: by, w: hw, h: 40, act: 'restore' });
+  button(x0 + hw + 10, by, hw, 40, 'Not now', false); mapButtons.push({ x: x0 + hw + 10, y: by, w: hw, h: 40, act: 'back' });
+}
+function drawShopMsg(dt) {
+  SHOP.msgT += dt; if (SHOP.msgT > 6) { SHOP.msg = ''; return; }
+  const { W, H, safeB } = layout;
+  ctx.globalAlpha = Math.min(1, (6 - SHOP.msgT) / 0.5);
+  ctx.fillStyle = 'rgba(7,13,25,0.92)'; roundRect(16, H - safeB - 128, W - 32, 40, 10); ctx.fill();
+  ctx.fillStyle = P.ink; ctx.font = `13px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(SHOP.msg, W / 2, H - safeB - 108);
+  ctx.globalAlpha = 1;
+}
 const skyCache = {};
 function mapSky(ab, size) { const k = ab + '|' + Math.round(size); if (!skyCache[k]) { const s = projectConst(ab, size, 0.12); s.bg = []; skyCache[k] = s; } return skyCache[k]; }
 
@@ -648,6 +850,9 @@ function frame(now) {
   drawSky(dt, t);
   if (view === 'title') drawTitle(t);
   else if (view === 'map') drawMap(t);
+  else if (view === 'boards') drawBoards(t);
+  else if (view === 'unlock') drawUnlock(t);
+  if (SHOP.msg && (view === 'boards' || view === 'unlock' || view === 'map')) drawShopMsg(dt);
   else if (view === 'play') { drawHeader(); drawStrip(t); drawGrid(t); drawPad(); drawAnims(dt); drawBack(); }
   else if (view === 'win') { drawWin(dt, t); drawAnims(dt); }
   ctx.restore();
@@ -661,7 +866,7 @@ function hit(x, y, b) { return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.
 function onTap(x, y) {
   audio();
   if (view === 'title') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
-  if (view === 'map') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
+  if (view === 'map' || view === 'boards' || view === 'unlock') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
   if (view === 'win' && winState && winState.phase === 'reveal' && winState.buttons) { for (const b of winState.buttons) if (hit(x, y, b)) return act(b); return; }
   if (view !== 'play') return;
   const { gx, gy, gs, cell } = layout;
@@ -706,10 +911,16 @@ function act(b) {
   else if (b.act === 'next') { newGame(G.level + 1); view = 'play'; }
   else if (b.act === 'again') { newGame(G.level); view = 'play'; }
   else if (b.act === 'argo') { newGame(89); view = 'play'; }
+  else if (b.act === 'boards') { shopBack = view === 'unlock' ? shopBack : view; view = 'boards'; SHOP.say(''); }
+  else if (b.act === 'unlock') { shopBack = view === 'boards' || view === 'unlock' ? shopBack : view; unlockFor = b.product; view = 'unlock'; SHOP.say(''); }
+  else if (b.act === 'back') { view = shopBack === 'win' ? 'map' : (shopBack || 'title'); }
+  else if (b.act === 'buy') { SHOP.buy(b.product); }
+  else if (b.act === 'restore') { SHOP.restore(); }
+  else if (b.act === 'useboard') { progress.board = b.board; store.set('sus.progress', progress); applyTheme(b.board); }
   resize();
 }
 canvas.addEventListener('pointerdown', e => { touchY0 = e.clientY; dragged = false; });
-canvas.addEventListener('pointermove', e => { if (view === 'map' && e.buttons) { const dy = e.clientY - touchY0; if (Math.abs(dy) > 4) { dragged = true; mapScroll -= dy; touchY0 = e.clientY; } } });
+canvas.addEventListener('pointermove', e => { if ((view === 'map' || view === 'boards') && e.buttons) { const dy = e.clientY - touchY0; if (Math.abs(dy) > 4) { dragged = true; mapScroll -= dy; touchY0 = e.clientY; } } });
 canvas.addEventListener('pointerup', e => { if (!dragged) onTap(e.clientX, e.clientY); });
 canvas.addEventListener('wheel', e => { if (view === 'map') mapScroll += e.deltaY; }, { passive: true });
 window.addEventListener('keydown', e => {
@@ -726,4 +937,5 @@ window.addEventListener('pagehide', save);
 
 resize();
 requestAnimationFrame(frame);
+SHOP.init().catch(() => {});
 })();
