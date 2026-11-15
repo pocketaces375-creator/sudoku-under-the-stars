@@ -681,7 +681,7 @@ function button(x, y, w, h, label, primary, alpha) {
   ctx.globalAlpha = alpha === undefined ? 1 : alpha;
   ctx.fillStyle = primary ? P.gold : 'rgba(238,242,255,0.07)'; roundRect(x, y, w, h, 12); ctx.fill();
   if (!primary) { ctx.strokeStyle = 'rgba(238,242,255,0.18)'; ctx.lineWidth = 1; roundRect(x, y, w, h, 12); ctx.stroke(); }
-  ctx.fillStyle = primary ? P.bg : P.ink; ctx.font = `600 ${primary ? 17 : 15}px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x + w / 2, y + h / 2 + 1); ctx.globalAlpha = 1;
+  ctx.fillStyle = primary ? P.bg : P.ink; let fs = primary ? 17 : 15; ctx.font = `600 ${fs}px ${SANS}`; while (fs > 11 && ctx.measureText(label).width > w - 20) { fs--; ctx.font = `600 ${fs}px ${SANS}`; } ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x + w / 2, y + h / 2 + 1); ctx.globalAlpha = 1;
 }
 function wrapText(text, x, y, maxW, lh) {
   const words = text.split(' '); let line = '';
@@ -801,6 +801,8 @@ function drawBoards(t) {
   button((W - bw) / 2, by, hw, 40, SHOP.busy ? 'Working…' : 'Restore purchases', false); mapButtons.push({ x: (W - bw) / 2, y: by, w: hw, h: 40, act: 'restore' });
   if (!has('bundle_everything')) { button((W - bw) / 2 + hw + 10, by, hw, 40, `Everything ${SHOP.priceOf('bundle_everything')}`, false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by, w: hw, h: 40, act: 'unlock', product: 'bundle_everything' }); }
 }
+// Centered text that shrinks its font (down to 10px) instead of running off narrow screens.
+function fitText(s, x, y, maxW) { let m = /(\d+)px/.exec(ctx.font), px = m ? +m[1] : 14; while (px > 10 && ctx.measureText(s).width > maxW) { px--; ctx.font = ctx.font.replace(/\d+px/, px + "px"); } ctx.fillText(s, x, y); }
 function drawUnlock(t) {
   const { W, H, safeT, safeB } = layout;
   const id = unlockFor, pr = PRODUCTS[id];
@@ -810,22 +812,22 @@ function drawUnlock(t) {
   if (id === 'unlock_medium' || id === 'unlock_hard') {
     const from = id === 'unlock_medium' ? 31 : 61, to = id === 'unlock_medium' ? 60 : NLEVELS;
     const sk = mapSky(ORDER[from - 1], Math.min(W * 0.5, 180)); drawConstellation(sk, (W - sk.size) / 2, y - 20, 0.5, 1, !REDUCED); y += sk.size + 6;
-    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; ctx.fillText(`${to - from + 1} more constellations, ${from} to ${to}`, W / 2, y); y += 24;
-    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText(`${cluesOf(from)} down to ${cluesOf(to)} clues. Played in order, one after another.`, W / 2, y); y += 22;
+    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText(`${to - from + 1} more constellations, ${from} to ${to}`, W / 2, y, W - 24); y += 24;
+    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText(`${cluesOf(from)} down to ${cluesOf(to)} clues. Played in order, one after another.`, W / 2, y, W - 24); y += 22;
   } else {
-    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; ctx.fillText('Medium + Hard levels and all 3 boards', W / 2, y); y += 24;
-    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('Aurora, Nebula and Observatory. Anything you already own stays yours.', W / 2, y); y += 22;
+    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('Medium + Hard levels and all 3 boards', W / 2, y, W - 24); y += 24;
+    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Aurora, Nebula and Observatory. Anything you already own stays yours.', W / 2, y, W - 24); y += 22;
   }
-  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; ctx.fillText('Easy levels 1 to 30 are free forever.', W / 2, y); y += 20;
-  if (SHOP.checked && !SHOP.available) { ctx.fillStyle = P.gold; ctx.fillText('The Play Store is not available on this device right now.', W / 2, y); }
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; fitText('Easy levels 1 to 30 are free forever.', W / 2, y, W - 24); y += 20;
+  if (SHOP.checked && !SHOP.available) { ctx.fillStyle = P.gold; fitText('The Play Store is not available on this device right now.', W / 2, y, W - 24); }
   const bw = Math.min(360, W - 48), x0 = (W - bw) / 2; let by = H - safeB - 200;
   if (has(id)) {
     const lv = id === 'unlock_hard' ? 61 : 31;
     if (id !== 'bundle_everything') { button(x0, by, bw, 50, `Play ${levelName(lv)}`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'level', level: lv }); }
     else { button(x0, by, bw, 50, 'Choose a board', true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'boards' }); }
   } else {
-    button(x0, by, bw, 50, SHOP.busy ? 'Working…' : `Unlock ${pr.short} · ${SHOP.priceOf(id)}`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'buy', product: id });
-    if (id !== 'bundle_everything' && !has('bundle_everything')) { by += 60; button(x0, by, bw, 42, `Or everything · ${SHOP.priceOf('bundle_everything')}`, false); mapButtons.push({ x: x0, y: by, w: bw, h: 42, act: 'unlock', product: 'bundle_everything' }); }
+    button(x0, by, bw, 50, SHOP.busy ? 'Working…' : `Unlock ${pr.short} · ${SHOP.priceOf(id)} once`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'buy', product: id });
+    if (id !== 'bundle_everything' && !has('bundle_everything')) { by += 60; button(x0, by, bw, 42, `Or everything · ${SHOP.priceOf('bundle_everything')} once`, false); mapButtons.push({ x: x0, y: by, w: bw, h: 42, act: 'unlock', product: 'bundle_everything' }); }
   }
   by = H - safeB - 76; const hw = bw / 2 - 5;
   button(x0, by, hw, 40, 'Restore purchases', false); mapButtons.push({ x: x0, y: by, w: hw, h: 40, act: 'restore' });
