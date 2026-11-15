@@ -238,6 +238,13 @@ let shake = 0;
 let bgStars = [];
 let lastT = performance.now();
 let winState = null;
+// One-puzzle mode: a single calm break that ends on a natural stop (no "Next" push).
+let oneMode = false, breakDone = false;
+function onePuzzleLevel() {
+  for (let l = 1; l <= NLEVELS; l++) if (levelOpen(l) && !progress.done[l]) return l;
+  const open = []; for (let l = 1; l <= NLEVELS; l++) if (levelOpen(l)) open.push(l);
+  return open.length ? open[Math.floor(Math.random() * open.length)] : 1;
+}
 let toast = null;
 
 function newGame(level) {
@@ -670,11 +677,19 @@ function drawWin(dt, t) {
     // buttons
     const by = H - layout.safeB - 96, bw = Math.min(360, W - 48);
     w.buttons = [];
-    if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
+    if (oneMode) {
+      ctx.globalAlpha = k; ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText('That was your one puzzle. Nice break.', W / 2, by - 16); ctx.globalAlpha = 1;
+      button((W - bw) / 2, by, bw, 48, 'Done for now', true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'donebreak' });
+      button((W - bw) / 2, by + 58, bw, 40, 'Star map', false, k); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw, h: 40, act: 'map' });
+    }
+    else if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
     else if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
     else if (G.level === NLEVELS && argoUnlocked() && !progress.done[89]) { button((W - bw) / 2, by, bw, 48, 'A ship is waiting', true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'argo' }); }
+    if (!oneMode) {
     button((W - bw) / 2, by + 58, bw / 2 - 5, 40, 'Play again', false, k); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw / 2 - 5, h: 40, act: 'again' });
     button((W - bw) / 2 + bw / 2 + 5, by + 58, bw / 2 - 5, 40, 'Star map', false, k); w.buttons.push({ x: (W - bw) / 2 + bw / 2 + 5, y: by + 58, w: bw / 2 - 5, h: 40, act: 'map' });
+    }
   }
 }
 function button(x, y, w, h, label, primary, alpha) {
@@ -702,13 +717,16 @@ function drawTitle(t) {
   ctx.fillStyle = P.ink; ctx.font = `600 40px ${SERIF}`; ctx.fillText('Sudoku', W / 2, H * 0.14 + 52); ctx.fillText('Under the Stars', W / 2, H * 0.14 + 96);
   const sh = showerToday();
   if (sh && !REDUCED) drawMeteors(t, sh);
-  ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('88 constellations. One puzzle each.', W / 2, oy + titleSky.size + 30);
+  if (breakDone) { ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.fillText('Puzzle done. Back to your day.', W / 2, oy + titleSky.size + 30); }
+  else { ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('88 constellations. One puzzle each.', W / 2, oy + titleSky.size + 30); }
   if (sh) { ctx.fillStyle = P.gold; ctx.font = `italic 13px ${SERIF}`; ctx.fillText(`The ${sh.name} are falling tonight.`, W / 2, oy + titleSky.size + 52); }
   const bw = Math.min(320, W - 48), by = H - layout.safeB - 150;
   const sv = store.get('sus.save', null);
   mapButtons = [];
   if (sv && levelOpen(sv.level)) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
-  button((W - bw) / 2, by, bw, 50, progress.unlocked > 1 ? 'Star map' : 'Begin with Orion', !sv); mapButtons.push({ x: (W - bw) / 2, y: by, w: bw, h: 50, act: progress.unlocked > 1 ? 'map' : 'start' });
+  const mw = Math.round(bw * 0.56), ow = bw - mw - 10;
+  button((W - bw) / 2, by, mw, 50, progress.unlocked > 1 ? 'Star map' : 'Begin with Orion', !sv); mapButtons.push({ x: (W - bw) / 2, y: by, w: mw, h: 50, act: progress.unlocked > 1 ? 'map' : 'start' });
+  button((W - bw) / 2 + mw + 10, by, ow, 50, 'One puzzle', false); mapButtons.push({ x: (W - bw) / 2 + mw + 10, y: by, w: ow, h: 50, act: 'one' });
   const hw = bw / 2 - 5;
   button((W - bw) / 2, by + 60, hw, 40, progress.sound ? 'Sound on' : 'Sound off', false); mapButtons.push({ x: (W - bw) / 2, y: by + 60, w: hw, h: 40, act: 'sound' });
   button((W - bw) / 2 + hw + 10, by + 60, hw, 40, 'Boards', false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by + 60, w: hw, h: 40, act: 'boards' });
@@ -904,6 +922,9 @@ function onTap(x, y) {
 }
 function act(b) {
   SFX.tap();
+  if (b.act === 'one') { oneMode = true; breakDone = false; const sv = store.get('sus.save', null); if (sv && levelOpen(sv.level)) resume(sv); else newGame(onePuzzleLevel()); view = 'play'; resize(); return; }
+  if (b.act === 'donebreak') { oneMode = false; breakDone = true; view = 'title'; resize(); return; }
+  if (['start', 'continue', 'level', 'next', 'again', 'argo'].includes(b.act)) { oneMode = false; breakDone = false; }
   if (b.act === 'start') { newGame(1); view = 'play'; }
   else if (b.act === 'continue') { const sv = store.get('sus.save', null); if (sv) { resume(sv); view = 'play'; } }
   else if (b.act === 'map') { view = 'map'; }
@@ -939,5 +960,7 @@ window.addEventListener('pagehide', save);
 
 resize();
 requestAnimationFrame(frame);
+// deep link for a "5-minute reset" (e.g. from Night List): index.html?one or #one opens one puzzle
+if (/[?&#]one\b/.test(location.search + location.hash)) act({ act: 'one' });
 SHOP.init().catch(() => {});
 })();
