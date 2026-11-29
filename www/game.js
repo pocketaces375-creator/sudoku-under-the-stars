@@ -124,7 +124,7 @@ const PRODUCTS = {
   board_nebula: { name: 'Nebula board', short: 'Nebula', price: '$0.99', what: 'A board style.' },
   board_observatory: { name: 'Observatory board', short: 'Observatory', price: '$0.99', what: 'A board style.' },
   bundle_everything: { name: 'Everything', short: 'Everything', price: '$2.99', what: 'Medium + Hard + the 3 original boards.' },
-  bundle_zodiac: { name: 'Zodiac pack', short: 'Zodiac pack', price: '$3.99', what: 'All 12 zodiac boards.' },
+  bundle_zodiac: { name: 'Zodiac pack', short: 'Zodiac pack', price: '$4.99', what: 'All 12 zodiac boards.' },
   board_abyss: { name: 'Abyss board', short: 'Abyss', price: '$0.99', what: 'A board style.' },
   board_blossom: { name: 'Blossom board', short: 'Blossom', price: '$0.99', what: 'A board style.' },
   board_signal: { name: 'Lost Signal board', short: 'Lost Signal', price: '$0.99', what: 'A board style.' }
@@ -236,6 +236,18 @@ const SFX = {
   erase: () => tone(400, 200, 0.08, 'sine', 0.06),
   hint: () => [660, 990].forEach((f, i) => tone(f, f, 0.15, 'sine', 0.08, i * 0.08)),
   hole: () => { const ac = audio(); if (!ac || !progress.sound) return; tone(60, 30, 4.5, 'sawtooth', 0.18); tone(200, 2400, 3.5, 'sine', 0.06, 0.6); tone(45, 25, 5, 'sine', 0.2); },
+  ending: (id) => {
+    const z = (id || '').replace('zodiac_', ''), fire = ['aries', 'leo', 'sagittarius'], earth = ['taurus', 'virgo', 'capricorn'], air = ['gemini', 'libra', 'aquarius'], water = ['cancer', 'scorpio', 'pisces'];
+    if (id === 'abyss') { tone(55, 28, 4.2, 'sawtooth', 0.15); tone(90, 40, 2.4, 'sine', 0.16, 1.2); tone(300, 80, 0.6, 'square', 0.05, 2.7); tone(70, 140, 1.2, 'triangle', 0.1, 3.2); return; }
+    if (id === 'blossom') { [784, 988, 1175, 1568, 1976, 2349].forEach((f, i) => tone(f, f * 1.003, 0.7, 'sine', 0.07, 0.5 + i * 0.28)); tone(392, 392, 3, 'triangle', 0.05, 0.4); return; }
+    if (id === 'signal') { tone(2400, 300, 1.4, 'sawtooth', 0.04); tone(1200, 1200, 0.08, 'square', 0.05, 2.4); tone(1600, 1600, 0.08, 'square', 0.05, 2.6); tone(880, 880, 0.5, 'square', 0.06, 3); tone(1320, 1320, 0.8, 'sine', 0.07, 3.3); return; }
+    if (fire.includes(z)) { tone(90, 40, 1.8, 'sawtooth', 0.16); tone(700, 1800, 0.5, 'triangle', 0.08, 1.9); [523, 784, 1047, 1568].forEach((f, i) => tone(f, f, 0.6, 'triangle', 0.08, 2.1 + i * 0.1)); }
+    else if (earth.includes(z)) { tone(70, 50, 2.4, 'sine', 0.2); tone(110, 110, 1.2, 'triangle', 0.1, 1.4); [392, 494, 587, 784].forEach((f, i) => tone(f, f, 0.9, 'sine', 0.08, 2 + i * 0.18)); }
+    else if (air.includes(z)) { [659, 880, 1047, 1319, 1760].forEach((f, i) => tone(f, f * 1.01, 0.7, 'sine', 0.07, 0.4 + i * 0.35)); tone(262, 262, 3.5, 'triangle', 0.05); }
+    else { tone(200, 520, 2.5, 'sine', 0.1); [440, 554, 659, 880].forEach((f, i) => tone(f, f, 1, 'sine', 0.07, 1.6 + i * 0.25)); tone(80, 80, 3, 'triangle', 0.08, 0.3); }
+    if (id === 'aurora' || id === 'nebula' || id === 'observatory') { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.8, 'sine', 0.06, 1 + i * 0.3)); }
+    tone(1047, 1047, 1.4, 'triangle', 0.06, 3.4);
+  },
   win: () => [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => tone(f, f, 0.5, 'triangle', 0.09, i * 0.09)),
   tap: () => tone(1200, 900, 0.03, 'sine', 0.04)
 };
@@ -456,7 +468,7 @@ function startWin() {
   const finalScore = G.score + timeBonus + (G.mistakes === 0 ? 1000 : 0);
   winState = { t: 0, phase: 'collapse', timeBonus, finalScore, cells: [], revealT: 0 };
   for (let i = 0; i < 81; i++) { const [x, y] = cellCenter(i); winState.cells.push({ x, y, ang: Math.atan2(y - (layout.gy + layout.gs / 2), x - (layout.gx + layout.gs / 2)), r: Math.hypot(x - (layout.gx + layout.gs / 2), y - (layout.gy + layout.gs / 2)), d: Math.random() * 0.6 }); }
-  SFX.hole();
+  if (window.Endings && Endings.has(curBoard.id)) { winState.ending = true; winState.phase = 'reveal'; if (REDUCED) winState.t = 6; SFX.ending(curBoard.id); } else SFX.hole();
   progress.done[G.level] = (progress.done[G.level] || 0) + 1;
   progress.best[G.level] = Math.max(progress.best[G.level] || 0, finalScore);
   if (G.level <= NLEVELS) progress.unlocked = Math.max(progress.unlocked, Math.min(NLEVELS, G.level + 1));
@@ -656,10 +668,29 @@ function drawMeteors(t, sh) {
 }
 
 // ---------------- win drawing ----------------
+const ENDT = 5; // seconds the ending plays before it settles into its calm loop
+const endE = { ctx: null };
+function drawEnding(w, dt, t) {
+  const E = endE, id = curBoard.id, { W, H, gx, gy, gs, cell } = layout;
+  E.ctx = ctx; E.W = W; E.H = H; E.cx = gx + gs / 2; E.cy = gy + gs / 2; E.gx = gx; E.gy = gy; E.gs = gs; E.cell = cell; E.safeT = layout.safeT; E.safeB = layout.safeB;
+  E.t = REDUCED ? ENDT + 1 : w.t; E.k = Math.min(1, E.t / ENDT); E.s = Math.min(1, Math.max(0, E.t - ENDT));
+  E.name = curBoard.name; E.glyph = curBoard.glyph || ''; E.css = P.accRGB ? rgba(P.accRGB, 1) : P.gold; E.serif = SERIF; E.mono = P.font || SANS;
+  if (curBoard.zodiac) {
+    if (E.skyFor !== id || E.skyW !== W) { E.skyFor = id; E.skyW = W; const sz = Math.min(W * 0.92, gs * 1.18); E.sky = projectConst(curBoard.abbr, sz, 0.08); E.ox = (W - sz) / 2; E.oy = E.cy - sz / 2; }
+  } else E.sky = null;
+  Endings.prep(id, E);
+  drawBoardFxBack(dt, t); Endings.back(id, E);
+  drawGrid(t);
+  const veil = Math.min(1, Math.max(0, (E.t - 4.3) / 1.2)) * 0.72;
+  if (veil > 0.01) { ctx.globalAlpha = veil; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  Endings.front(id, E);
+  ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+}
 function drawWin(dt, t) {
   const w = winState; w.t += dt;
   const { W, H, gx, gy, gs } = layout, cx = gx + gs / 2, cy = gy + gs / 2;
   const T = REDUCED ? 0.4 : 1;
+  if (w.ending) drawEnding(w, dt, t);
   if (w.phase === 'collapse') {
     const k = Math.min(1, w.t / (3.2 * T));
     shake = REDUCED ? 0 : 4 + 10 * k;
@@ -710,7 +741,14 @@ function drawWin(dt, t) {
     shake = 0; if (k >= 1) { w.phase = 'reveal'; w.t = 0; }
   }
   if (w.phase === 'reveal' || w.phase === 'flash') {
-    const k = w.phase === 'reveal' ? Math.min(1, w.t / (0.8 * T)) : 0;
+    let k = w.phase === 'reveal' ? Math.min(1, w.t / (0.8 * T)) : 0;
+    const kb = w.ending ? Math.min(1, w.t / 0.5) : k;                         // score + buttons: visible from the first moment of an ending
+    if (w.ending) { const tk = Math.min(1, Math.max(0, (w.t - 4.4) / 1.1)); k = tk * tk * (3 - 2 * tk); }   // facts fade in as the ending settles
+    const by = H - layout.safeB - 96, bw = Math.min(360, W - 48), scoreTop = by - (oneMode ? 114 : 92);
+    if (w.ending) {
+      ctx.fillStyle = P.bg; ctx.globalAlpha = 0.5 * k; roundRect(16, layout.safeT + 52, W - 32, scoreTop - layout.safeT - 62, 16); ctx.fill();
+      ctx.globalAlpha = 0.58 * kb; roundRect(16, scoreTop, W - 32, by + 106 - scoreTop, 16); ctx.fill(); ctx.globalAlpha = 1;
+    }
     const sky = projectConst(G.abbr, Math.min(W * 0.72, 300), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
     drawConstellation(sky, ox, oy, 1, k, !REDUCED);
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
@@ -724,26 +762,26 @@ function drawWin(dt, t) {
       y = wrapText(`That was no ordinary collapse. ${hole[0]} is real, and it is here — ${hole[1]}.`, W / 2, y, W - 60, 20); y += 4;
     }
     y += 10;
+    ctx.globalAlpha = kb; if (w.ending) y = scoreTop + 22;
     ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`;
     ctx.fillText(`${fmt(G.score)} play  +  ${fmt(w.timeBonus)} speed${G.mistakes === 0 ? '  +  1,000 flawless' : ''}`, W / 2, y); y += 30;
     ctx.fillStyle = P.gold; ctx.font = `700 34px ${SANS}`; ctx.fillText(fmt(w.finalScore), W / 2, y); y += 18;
     ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(`best ${fmt(progress.best[G.level])}  ·  ${Math.floor(G.elapsed / 60000)}m ${Math.floor(G.elapsed / 1000) % 60}s`, W / 2, y);
     ctx.globalAlpha = 1;
     // buttons
-    const by = H - layout.safeB - 96, bw = Math.min(360, W - 48);
     w.buttons = [];
     if (oneMode) {
-      ctx.globalAlpha = k; ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.globalAlpha = kb; ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
       ctx.fillText('That was your one puzzle. Nice break.', W / 2, by - 16); ctx.globalAlpha = 1;
-      button((W - bw) / 2, by, bw, 48, 'Done for now', true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'donebreak' });
-      button((W - bw) / 2, by + 58, bw, 40, 'Star map', false, k); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw, h: 40, act: 'map' });
+      button((W - bw) / 2, by, bw, 48, 'Done for now', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'donebreak' });
+      button((W - bw) / 2, by + 58, bw, 40, 'Star map', false, kb); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw, h: 40, act: 'map' });
     }
-    else if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
-    else if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
-    else if (G.level === NLEVELS && argoUnlocked() && !progress.done[89]) { button((W - bw) / 2, by, bw, 48, 'A ship is waiting', true, k); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'argo' }); }
+    else if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
+    else if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
+    else if (G.level === NLEVELS && argoUnlocked() && !progress.done[89]) { button((W - bw) / 2, by, bw, 48, 'A ship is waiting', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'argo' }); }
     if (!oneMode) {
-    button((W - bw) / 2, by + 58, bw / 2 - 5, 40, 'Play again', false, k); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw / 2 - 5, h: 40, act: 'again' });
-    button((W - bw) / 2 + bw / 2 + 5, by + 58, bw / 2 - 5, 40, 'Star map', false, k); w.buttons.push({ x: (W - bw) / 2 + bw / 2 + 5, y: by + 58, w: bw / 2 - 5, h: 40, act: 'map' });
+    button((W - bw) / 2, by + 58, bw / 2 - 5, 40, 'Play again', false, kb); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw / 2 - 5, h: 40, act: 'again' });
+    button((W - bw) / 2 + bw / 2 + 5, by + 58, bw / 2 - 5, 40, 'Star map', false, kb); w.buttons.push({ x: (W - bw) / 2 + bw / 2 + 5, y: by + 58, w: bw / 2 - 5, h: 40, act: 'map' });
     }
   }
 }
@@ -1221,7 +1259,7 @@ function onTap(x, y) {
   audio();
   if (view === 'title') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
   if (view === 'map' || view === 'boards' || view === 'unlock') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
-  if (view === 'win' && winState && winState.phase === 'reveal' && winState.buttons) { for (const b of winState.buttons) if (hit(x, y, b)) return act(b); return; }
+  if (view === 'win' && winState && winState.phase === 'reveal' && winState.buttons) { for (const b of winState.buttons) if (hit(x, y, b)) return act(b); if (winState.ending && winState.t < ENDT + 0.8) winState.t = ENDT + 0.8; return; }
   if (view !== 'play') return;
   const { gx, gy, gs, cell } = layout;
   // secret star in the constellation strip
