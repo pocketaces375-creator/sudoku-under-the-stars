@@ -10,7 +10,7 @@ const P = {
   bg: '#070d19', ink: '#eef2ff', gold: '#d8b25c', cyan: '#5fe3ff', plasma: '#9ff1ff',
   tilt: '#ff4f8b', dim: 'rgba(238,242,255,0.28)', grid: 'rgba(238,242,255,0.16)', gridBold: 'rgba(238,242,255,0.55)',
   given: '#f6f0dc', entered: '#8fe8ff', note: 'rgba(238,242,255,0.55)', sel: 'rgba(95,227,255,0.16)', peer: 'rgba(95,227,255,0.06)',
-  glow: 'rgba(46,88,130,0.35)', glow2: null, gridFill: null
+  glow: 'rgba(46,88,130,0.35)', glow2: null, gridFill: null, font: null, acc: null, accRGB: null
 };
 // ---------------- boards (themes) ----------------
 // 'classic' is free. The other three are one-time purchases (see SHOP below).
@@ -27,8 +27,43 @@ const BOARDS = [
     t: { bg: '#0a0e16', glow: 'rgba(216,178,92,0.16)', glow2: 'rgba(40,70,120,0.25)', grid: 'rgba(216,178,92,0.20)', gridBold: 'rgba(226,190,110,0.80)',
          given: '#f7ecd2', entered: '#ffd27a', sel: 'rgba(216,178,92,0.20)', peer: 'rgba(216,178,92,0.07)', gridFill: 'rgba(216,178,92,0.05)' } }
 ];
+// Group, effect and backdrop flags for the 3 original boards and the new ones.
+BOARDS[0].group = 'free'; BOARDS[1].group = BOARDS[2].group = BOARDS[3].group = 'original';
+function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+// Palette helper for the new boards: bg colour, accent rgb (lines, numbers), glow rgb, second glow rgb.
+function mkPal(bg, acc, g1, g2, given, entered, extra) {
+  return Object.assign({ bg, glow: rgba(g1, 0.30), glow2: rgba(g2, 0.22), grid: rgba(acc, 0.17), gridBold: rgba(acc, 0.66), given, entered,
+    sel: rgba(acc, 0.20), peer: rgba(acc, 0.07), gridFill: rgba(acc, 0.04), acc: rgba(acc, 1), accRGB: acc }, extra || {});
+}
+// [id, name, abbr in SKY.C, glyph, element, nickname, bg, accent, glow, glow2, given, entered]
+const ZODIAC = [
+  ['aries', 'Aries', 'Ari', '♈', 'fire', 'The Ram. Ember and flame.', '#1a0804', [255, 118, 58], [220, 70, 30], [150, 20, 20], '#fff0e6', '#ff9a68'],
+  ['taurus', 'Taurus', 'Tau', '♉', 'earth', 'The Bull. Deep moss and bronze.', '#08130a', [136, 204, 104], [70, 130, 60], [120, 90, 40], '#f0ffe6', '#a8e68a'],
+  ['gemini', 'Gemini', 'Gem', '♊', 'air', 'The Twins. Quicksilver.', '#0b0e18', [205, 215, 235], [110, 130, 190], [80, 100, 150], '#f6f8ff', '#c4d2ff'],
+  ['cancer', 'Cancer', 'Cnc', '♋', 'water', 'The Crab. Tidal teal.', '#05151a', [76, 206, 222], [30, 130, 140], [40, 90, 150], '#e9fdff', '#6fe6ee'],
+  ['leo', 'Leo', 'Leo', '♌', 'fire', 'The Lion. Royal gold.', '#150f05', [244, 192, 72], [210, 140, 30], [160, 90, 10], '#fff7dc', '#ffd568'],
+  ['virgo', 'Virgo', 'Vir', '♍', 'earth', 'The Maiden. Wheat and bronze.', '#12130a', [206, 190, 104], [130, 140, 56], [110, 80, 40], '#fff8e0', '#e2d478'],
+  ['libra', 'Libra', 'Lib', '♎', 'air', 'The Scales. Rose silver.', '#140e19', [232, 192, 218], [150, 110, 190], [200, 120, 170], '#fff0fa', '#f4b8e0'],
+  ['scorpio', 'Scorpio', 'Sco', '♏', 'water', 'The Scorpion. Violet and crimson.', '#12061b', [194, 104, 255], [120, 40, 190], [170, 20, 70], '#f8ecff', '#cf93ff'],
+  ['sagittarius', 'Sagittarius', 'Sgr', '♐', 'fire', 'The Archer. Amber dusk.', '#150a14', [255, 168, 64], [200, 110, 40], [140, 50, 140], '#fff1e0', '#ffb860'],
+  ['capricorn', 'Capricorn', 'Cap', '♑', 'earth', 'The Sea-Goat. Slate and copper.', '#0b1211', [204, 128, 86], [50, 110, 100], [120, 60, 40], '#f8ece4', '#e8a074'],
+  ['aquarius', 'Aquarius', 'Aqr', '♒', 'air', 'The Water Bearer. Electric sky.', '#050f1e', [92, 204, 255], [40, 120, 230], [30, 80, 170], '#ebf8ff', '#84d9ff'],
+  ['pisces', 'Pisces', 'Psc', '♓', 'water', 'The Fishes. Sea-glass and lilac.', '#07131d', [156, 236, 196], [60, 170, 150], [140, 110, 230], '#effff8', '#a6f2d2']
+];
+const VS = '︎'; // text variation selector: draw the sign as a symbol, never as an emoji
+ZODIAC.forEach(z => BOARDS.push({ id: 'zodiac_' + z[0], product: 'board_zodiac_' + z[0], group: 'zodiac', name: z[1], blurb: z[5], glyph: z[3] + VS, abbr: z[2], fx: z[4], zodiac: true, img: true,
+  t: mkPal(z[6], z[7], z[8], z[9], z[10], z[11]) }));
+BOARDS.push(
+  { id: 'abyss', product: 'board_abyss', group: 'special', name: 'Abyss', blurb: 'Something old is watching the dark.', fx: 'abyss', img: true,
+    t: mkPal('#07040a', [150, 214, 92], [150, 20, 40], [40, 120, 50], '#f3f6e6', '#a6e46a', { note: 'rgba(200,235,170,0.6)', tilt: '#ff3d52' }) },
+  { id: 'blossom', product: 'board_blossom', group: 'special', name: 'Blossom', blurb: 'Petals, pearl and gold sparkle.', fx: 'blossom', img: true,
+    t: mkPal('#1c0b18', [246, 214, 226], [255, 130, 180], [255, 200, 140], '#ffeee6', '#f4a99a', { grid: 'rgba(250,236,242,0.20)', gridBold: 'rgba(255,244,248,0.72)', note: 'rgba(255,225,215,0.62)', gridFill: 'rgba(255,170,205,0.05)', sel: 'rgba(255,170,205,0.22)', peer: 'rgba(255,170,205,0.08)' }) },
+  { id: 'signal', product: 'board_signal', group: 'special', name: 'Lost Signal', blurb: 'A broken signal from deep space.', fx: 'signal', img: true,
+    t: mkPal('#020a0c', [70, 255, 190], [20, 150, 130], [30, 90, 160], '#d8fff0', '#5cf2ff', { font: '"SF Mono", "Roboto Mono", "DejaVu Sans Mono", "Courier New", monospace', note: 'rgba(120,255,210,0.6)', cyan: '#4ff0ff' }) }
+);
 function themeOf(id) { return BOARDS.find(b => b.id === id) || BOARDS[0]; }
-function applyTheme(id) { Object.assign(P, BASE_P, themeOf(id).t); }
+let curBoard = BOARDS[0];
+function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); if (layout.W) fxInit(); }
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -88,11 +123,24 @@ const PRODUCTS = {
   board_aurora: { name: 'Aurora board', short: 'Aurora', price: '$0.99', what: 'A board style.' },
   board_nebula: { name: 'Nebula board', short: 'Nebula', price: '$0.99', what: 'A board style.' },
   board_observatory: { name: 'Observatory board', short: 'Observatory', price: '$0.99', what: 'A board style.' },
-  bundle_everything: { name: 'Everything', short: 'Everything', price: '$2.99', what: 'Medium + Hard + all 3 boards.' }
+  bundle_everything: { name: 'Everything', short: 'Everything', price: '$2.99', what: 'Medium + Hard + the 3 original boards.' },
+  bundle_zodiac: { name: 'Zodiac pack', short: 'Zodiac pack', price: '$3.99', what: 'All 12 zodiac boards.' },
+  board_abyss: { name: 'Abyss board', short: 'Abyss', price: '$0.99', what: 'A board style.' },
+  board_blossom: { name: 'Blossom board', short: 'Blossom', price: '$0.99', what: 'A board style.' },
+  board_signal: { name: 'Lost Signal board', short: 'Lost Signal', price: '$0.99', what: 'A board style.' }
 };
+ZODIAC.forEach(z => { PRODUCTS['board_zodiac_' + z[0]] = { name: z[1] + ' board', short: z[1], price: '$0.99', what: 'A zodiac board.' }; });
 const PRODUCT_IDS = Object.keys(PRODUCTS);
 let owned = store.get('sus.owned', {});
-function has(id) { return !!(owned[id] || owned.bundle_everything); }
+// bundle_everything = Medium + Hard + the 3 original boards. bundle_zodiac = all 12 zodiac boards.
+const EVERYTHING = ['unlock_medium', 'unlock_hard', 'board_aurora', 'board_nebula', 'board_observatory'];
+function has(id) {
+  if (owned[id]) return true;
+  if (owned.bundle_everything && EVERYTHING.includes(id)) return true;
+  if (owned.bundle_zodiac && id.indexOf('board_zodiac_') === 0) return true;
+  if (id === 'bundle_zodiac') return ZODIAC.every(z => owned['board_zodiac_' + z[0]]);
+  return false;
+}
 function tierProduct(l) { return l <= 30 ? null : l <= 60 ? 'unlock_medium' : 'unlock_hard'; }
 function tierStart(l) { return l <= 30 ? 1 : l <= 60 ? 31 : 61; }
 function tierOpen(l) { const p = l > NLEVELS ? null : tierProduct(l); return !p || has(p); }
@@ -167,7 +215,6 @@ const SHOP = {
     } finally { this.busy = false; }
   }
 };
-if (!progress.board || !themeOf(progress.board).product || has(themeOf(progress.board).product)) applyTheme(progress.board || 'classic');
 
 // ---------------- audio (synthesized) ----------------
 let AC = null;
@@ -327,6 +374,7 @@ function resize() {
     layout.pauseY = H - safeB - 8;
   }
   if (G) G.sky = projectConst(G.abbr, layout.stripSize, 0.1);
+  fxInit();
   bgStars = []; const r = S.rng(7);
   for (let i = 0; i < 160; i++) bgStars.push({ x: r() * W, y: r() * H, z: 0.3 + r() * 0.7, tw: r() * 6.28 });
 }
@@ -418,6 +466,13 @@ function startWin() {
 // ---------------- drawing ----------------
 function drawSky(dt, t) {
   const { W, H } = layout;
+  const im = backdropImg();
+  if (im) {
+    ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H);
+    drawCover(im, im.naturalWidth || im.width, im.naturalHeight || im.height, 0, 0, W, H);
+    ctx.fillStyle = P.bg; ctx.globalAlpha = view === 'play' ? 0.16 : 0.55; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    return;
+  }
   ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H);
   const g = ctx.createRadialGradient(W * 0.5, H * 0.35, 10, W * 0.5, H * 0.35, H * 0.7);
   g.addColorStop(0, P.glow); g.addColorStop(1, 'rgba(0,0,0,0)');
@@ -484,9 +539,9 @@ function drawGrid(t) {
       let sc = 1; if (g.popped[i] > 0) { g.popped[i] = Math.max(0, g.popped[i] - 0.05); sc = 1 + 0.35 * Math.sin(g.popped[i] * Math.PI); }
       ctx.save(); ctx.translate(x, y); ctx.scale(sc, sc);
       ctx.fillStyle = g.puzzle[i] ? P.given : g.wrong[i] ? P.tilt : P.entered;
-      ctx.font = `${g.puzzle[i] ? 600 : 500} ${cell * 0.56}px ${SANS}`; ctx.fillText(v, 0, 1); ctx.restore();
+      ctx.font = `${g.puzzle[i] ? 600 : 500} ${cell * 0.56}px ${P.font || SANS}`; ctx.fillText(v, 0, 1); ctx.restore();
     } else if (g.notes[i]) {
-      ctx.fillStyle = P.note; ctx.font = `${cell * 0.24}px ${SANS}`;
+      ctx.fillStyle = P.note; ctx.font = `${cell * 0.24}px ${P.font || SANS}`;
       for (let n = 1; n <= 9; n++) if (g.notes[i] & (1 << n)) { const nr = (n - 1) / 3 | 0, nc = (n - 1) % 3; ctx.fillText(n, gx + c * cell + cell * (0.2 + nc * 0.3), gy + r * cell + cell * (0.22 + nr * 0.3)); }
     }
   }
@@ -498,9 +553,9 @@ function drawPad() {
   for (let n = 1; n <= 9; n++) {
     const [x, y] = layout.padPos[n - 1], done = counts[n] >= 9;
     ctx.beginPath(); ctx.arc(x, y, r, 0, 6.28);
-    ctx.fillStyle = done ? 'rgba(238,242,255,0.04)' : 'rgba(95,227,255,0.10)'; ctx.fill();
-    ctx.strokeStyle = done ? 'rgba(238,242,255,0.12)' : 'rgba(95,227,255,0.55)'; ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.fillStyle = done ? P.dim : P.ink; ctx.font = `600 ${r * 0.92}px ${SANS}`; ctx.fillText(n, x, y + 1);
+    ctx.fillStyle = done ? 'rgba(238,242,255,0.04)' : P.accRGB ? rgba(P.accRGB, 0.10) : 'rgba(95,227,255,0.10)'; ctx.fill();
+    ctx.strokeStyle = done ? 'rgba(238,242,255,0.12)' : P.accRGB ? rgba(P.accRGB, 0.55) : 'rgba(95,227,255,0.55)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = done ? P.dim : P.ink; ctx.font = `600 ${r * 0.92}px ${P.font || SANS}`; ctx.fillText(n, x, y + 1);
   }
   const items = [[G.notesMode ? 'Notes on' : 'Notes', G.notesMode], ['Erase', false], ['Hint \u2212300', false]];
   items.forEach(([label, on], k) => {
@@ -778,15 +833,35 @@ function drawBoardPreview(b, x, y, size) {
   const t = Object.assign({}, BASE_P, b.t);
   ctx.save(); roundRect(x, y, size, size, 8); ctx.clip();
   ctx.fillStyle = t.bg; ctx.fillRect(x, y, size, size);
-  const g = ctx.createRadialGradient(x + size / 2, y + size * 0.3, 2, x + size / 2, y + size * 0.3, size);
-  g.addColorStop(0, t.glow); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x, y, size, size);
-  if (t.glow2) { const g2 = ctx.createRadialGradient(x, y + size, 2, x, y + size, size * 0.9); g2.addColorStop(0, t.glow2); g2.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g2; ctx.fillRect(x, y, size, size); }
+  const e = b.img ? ensureBackdrop(b.id, false) : null;
+  if (e && e.small) { drawCover(e.small, 144, 256, x, y, size, size); ctx.fillStyle = t.bg; ctx.globalAlpha = 0.2; ctx.fillRect(x, y, size, size); ctx.globalAlpha = 1; }
+  else {
+    const g = ctx.createRadialGradient(x + size / 2, y + size * 0.3, 2, x + size / 2, y + size * 0.3, size);
+    g.addColorStop(0, t.glow); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x, y, size, size);
+    if (t.glow2) { const g2 = ctx.createRadialGradient(x, y + size, 2, x, y + size, size * 0.9); g2.addColorStop(0, t.glow2); g2.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g2; ctx.fillRect(x, y, size, size); }
+  }
+  // the board's own look, frozen
+  if (b.zodiac) {
+    drawGlyphMark(b.glyph, x + size / 2, y + size / 2, size * 0.9, t.accRGB, 0.07);
+    const sk = mapSky(b.abbr, Math.round(size * 1.05)); drawZodiacSky(sk, x + (size - sk.size) / 2, y + (size - sk.size) / 2, t.accRGB, 1, 0, false);
+  } else if (b.fx === 'abyss') {
+    ctx.strokeStyle = 'rgba(34,6,20,0.85)'; ctx.lineCap = 'round';
+    ctx.lineWidth = size * 0.1; ctx.beginPath(); ctx.moveTo(x, y + size * 0.3); ctx.quadraticCurveTo(x + size * 0.3, y + size * 0.35, x + size * 0.34, y + size * 0.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + size, y + size * 0.75); ctx.quadraticCurveTo(x + size * 0.7, y + size * 0.7, x + size * 0.64, y + size * 0.45); ctx.stroke();
+    ctx.save(); ctx.translate(x + size * 0.82, y + size * 0.14); drawEye(0, 0, size * 0.07, 1, 0); ctx.restore();
+    ctx.save(); ctx.translate(x + size * 0.16, y + size * 0.88); drawEye(0, 0, size * 0.06, 1, 0); ctx.restore();
+  } else if (b.fx === 'blossom') {
+    [[0.15, 0.2, 0.9], [0.8, 0.12, 2.4], [0.9, 0.62, 4], [0.2, 0.82, 5.5]].forEach((p, i) => petal(x + p[0] * size, y + p[1] * size, size * 0.06, p[2], PETAL_COL[i & 3], 0.7));
+    spark(x + size * 0.5, y + size * 0.1, size * 0.05, 0.9, '#fff'); spark(x + size * 0.1, y + size * 0.55, size * 0.04, 0.8, '#ffe7a8'); ctx.globalAlpha = 1;
+  }
   const pad = size * 0.08, gs = size - 2 * pad, c = gs / 9, gx = x + pad, gy = y + pad;
+  if (b.img) { ctx.fillStyle = 'rgba(0,0,0,0.34)'; ctx.fillRect(gx, gy, gs, gs); }
   if (t.gridFill) { ctx.fillStyle = t.gridFill; ctx.fillRect(gx, gy, gs, gs); }
   ctx.fillStyle = t.sel; ctx.fillRect(gx + 4 * c, gy + 4 * c, c, c);
   for (let i = 0; i <= 9; i++) { const bold = i % 3 === 0; ctx.strokeStyle = bold ? t.gridBold : t.grid; ctx.lineWidth = bold ? 1.4 : 0.7; ctx.beginPath(); ctx.moveTo(gx, gy + i * c); ctx.lineTo(gx + gs, gy + i * c); ctx.moveTo(gx + i * c, gy); ctx.lineTo(gx + i * c, gy + gs); ctx.stroke(); }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `600 ${c * 0.62}px ${SANS}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `600 ${c * 0.62}px ${t.font || SANS}`;
   [[0, 0, 5, 1], [1, 3, 7, 1], [2, 7, 3, 0], [4, 4, 9, 0], [5, 1, 2, 1], [6, 6, 8, 1], [7, 2, 4, 0], [8, 8, 1, 1], [3, 5, 6, 1]].forEach(([r, cc, n, given]) => { ctx.fillStyle = given ? t.given : t.entered; ctx.fillText(n, gx + cc * c + c / 2, gy + r * c + c / 2 + 1); });
+  if (b.fx === 'signal') { ctx.fillStyle = 'rgba(0,0,0,0.28)'; for (let yy = y; yy < y + size; yy += 3) ctx.fillRect(x, yy, size, 1); ctx.fillStyle = 'rgba(255,60,90,0.35)'; ctx.fillRect(x + 2, y + size * 0.38, size * 0.5, 2); ctx.fillStyle = 'rgba(60,255,255,0.35)'; ctx.fillRect(x + size * 0.45, y + size * 0.38 + 2, size * 0.5, 2); }
   ctx.restore();
 }
 function shopHeader(title, sub) {
@@ -797,24 +872,63 @@ function shopHeader(title, sub) {
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('Back', W - 20, safeT + 40);
   mapButtons = [{ x: W - 80, y: safeT + 16, w: 70, h: 36, act: 'back' }];
 }
+// Boards screen: a scrollable list in sections. Rows are laid out each frame from this small table.
+let boardScroll = 0;
+const SECTIONS = [['free', 'Free'], ['original', 'Originals'], ['zodiac', 'Zodiac'], ['special', 'Special']];
 function drawBoards(t) {
   const { W, H, safeT, safeB } = layout;
   shopHeader('Boards', 'Choose how your puzzle looks.');
-  const top = safeT + 80, bottom = H - safeB - 70, n = BOARDS.length;
-  const ch = Math.max(70, Math.min(124, (bottom - top - (n - 1) * 10) / n)), cw = Math.min(W - 40, 520), x = (W - cw) / 2;
-  BOARDS.forEach((b, k) => {
-    const y = top + k * (ch + 10), inUse = (progress.board || 'classic') === b.id, mine = !b.product || has(b.product);
-    ctx.fillStyle = inUse ? 'rgba(216,178,92,0.10)' : 'rgba(238,242,255,0.05)'; roundRect(x, y, cw, ch, 12); ctx.fill();
-    ctx.strokeStyle = inUse ? P.gold : 'rgba(238,242,255,0.14)'; ctx.lineWidth = 1; roundRect(x, y, cw, ch, 12); ctx.stroke();
-    const ps = ch - 16; drawBoardPreview(b, x + 8, y + 8, ps);
-    const tx = x + ps + 22;
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = P.ink; ctx.font = `600 17px ${SERIF}`; ctx.fillText(b.name, tx, y + ch * 0.36);
-    ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(b.blurb, tx, y + ch * 0.36 + 18);
-    const label = inUse ? 'In use' : mine ? 'Use' : `${SHOP.priceOf(b.product)} · one-time`;
-    ctx.fillStyle = inUse ? P.gold : mine ? P.cyan : P.ink; ctx.font = `600 13px ${SANS}`; ctx.fillText(label, tx, y + ch * 0.36 + 40);
-    if (!inUse) mapButtons.push(mine ? { x, y, w: cw, h: ch, act: 'useboard', board: b.id } : { x, y, w: cw, h: ch, act: 'buy', product: b.product });
-  });
+  const top = safeT + 76, bottom = H - safeB - 64, cw = Math.min(W - 32, 520), x = (W - cw) / 2, rowH = 76, secH = 34, packH = 66;
+  let total = 0; for (const [g] of SECTIONS) { total += secH; total += BOARDS.filter(b => b.group === g).length * (rowH + 8); if (g === 'zodiac') total += packH + 8; }
+  boardScroll = Math.max(0, Math.min(Math.max(0, total - (bottom - top) + 6), boardScroll));
+  const bar = mapButtons; // keep Back
+  ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, bottom - top); ctx.clip();
+  let y = top - boardScroll;
+  const vis = (yy, hh) => yy + hh > top - 4 && yy < bottom + 4;
+  const tap = (yy, hh, o) => { const y0 = Math.max(yy, top), y1 = Math.min(yy + hh, bottom); if (y1 - y0 > 4) bar.push(Object.assign({ x, y: y0, w: cw, h: y1 - y0 }, o)); };
+  for (const [g, label] of SECTIONS) {
+    if (vis(y, secH)) {
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = P.gold; ctx.font = `600 13px ${SANS}`; ctx.fillText(label.toUpperCase(), x + 4, y + 22);
+      ctx.strokeStyle = 'rgba(216,178,92,0.25)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + 14 + ctx.measureText(label.toUpperCase()).width + 8, y + 18); ctx.lineTo(x + cw, y + 18); ctx.stroke();
+    }
+    y += secH;
+    if (g === 'zodiac') {
+      if (vis(y, packH)) {
+        const own = has('bundle_zodiac');
+        ctx.fillStyle = 'rgba(216,178,92,0.09)'; roundRect(x, y, cw, packH, 12); ctx.fill(); ctx.strokeStyle = 'rgba(216,178,92,0.55)'; ctx.lineWidth = 1; roundRect(x, y, cw, packH, 12); ctx.stroke();
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = P.ink; ctx.font = `600 17px ${SERIF}`; ctx.fillText('Zodiac pack, all 12', x + 14, y + 27);
+        ctx.fillStyle = P.gold; ctx.font = `14px ${SERIF}`; let gxx = x + 14; ZODIAC.forEach(z => { ctx.fillText(z[3] + VS, gxx, y + 51); gxx += 18; });
+        ctx.textAlign = 'right'; ctx.fillStyle = own ? P.gold : P.ink; ctx.font = `600 14px ${SANS}`; ctx.fillText(own ? 'Owned' : SHOP.priceOf('bundle_zodiac') + ' · one-time', x + cw - 14, y + 27);
+        ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(own ? 'Every sign unlocked' : 'Every sign, one price', x + cw - 14, y + 48);
+      }
+      if (!has('bundle_zodiac')) tap(y, packH, { act: 'unlock', product: 'bundle_zodiac' });
+      y += packH + 8;
+    }
+    for (const b of BOARDS) {
+      if (b.group !== g) continue;
+      if (vis(y, rowH)) {
+        const inUse = (progress.board || 'classic') === b.id, mine = !b.product || has(b.product);
+        ctx.fillStyle = inUse ? 'rgba(216,178,92,0.10)' : 'rgba(238,242,255,0.05)'; roundRect(x, y, cw, rowH, 12); ctx.fill();
+        ctx.strokeStyle = inUse ? P.gold : 'rgba(238,242,255,0.14)'; ctx.lineWidth = 1; roundRect(x, y, cw, rowH, 12); ctx.stroke();
+        const ps = rowH - 16; drawBoardPreview(b, x + 8, y + 8, ps);
+        const tx = x + ps + 22, rw = 92;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = `600 17px ${SERIF}`;
+        let nx = tx;
+        if (b.glyph) { ctx.fillStyle = P.gold; ctx.font = `600 16px "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe UI Symbol", "DejaVu Sans", ${SERIF}`; ctx.fillText(b.glyph, nx, y + 31); nx += 22; ctx.font = `600 17px ${SERIF}`; }
+        ctx.fillStyle = P.ink; fitText(b.name, nx, y + 31, cw - (nx - x) - rw - 12);
+        ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; fitText(b.blurb, tx, y + 52, cw - (tx - x) - 84);
+        const label = inUse ? 'In use' : mine ? 'Use' : SHOP.priceOf(b.product);
+        ctx.textAlign = 'right'; ctx.fillStyle = inUse ? P.gold : mine ? P.cyan : P.ink; ctx.font = `600 13px ${SANS}`; ctx.fillText(label, x + cw - 14, y + 30);
+        if (!mine) { ctx.fillStyle = P.dim; ctx.font = `11px ${SANS}`; ctx.fillText('one-time', x + cw - 14, y + 48); }
+      }
+      const inUse2 = (progress.board || 'classic') === b.id, mine2 = !b.product || has(b.product);
+      if (!inUse2) tap(y, rowH, mine2 ? { act: 'useboard', board: b.id } : { act: 'buy', product: b.product });
+      y += rowH + 8;
+    }
+  }
+  ctx.restore();
+  // scroll hint bar
+  if (total > bottom - top) { const th = Math.max(24, (bottom - top) * (bottom - top) / total), ty = top + (bottom - top - th) * (boardScroll / Math.max(1, total - (bottom - top))); ctx.fillStyle = 'rgba(238,242,255,0.18)'; roundRect(W - 5, ty, 3, th, 1.5); ctx.fill(); }
   const bw = Math.min(360, W - 48), hw = bw / 2 - 5, by = H - safeB - 56;
   button((W - bw) / 2, by, hw, 40, SHOP.busy ? 'Working…' : 'Restore purchases', false); mapButtons.push({ x: (W - bw) / 2, y: by, w: hw, h: 40, act: 'restore' });
   if (!has('bundle_everything')) { button((W - bw) / 2 + hw + 10, by, hw, 40, `Everything ${SHOP.priceOf('bundle_everything')}`, false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by, w: hw, h: 40, act: 'unlock', product: 'bundle_everything' }); }
@@ -832,8 +946,13 @@ function drawUnlock(t) {
     const sk = mapSky(ORDER[from - 1], Math.min(W * 0.5, 180)); drawConstellation(sk, (W - sk.size) / 2, y - 20, 0.5, 1, !REDUCED); y += sk.size + 6;
     ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText(`${to - from + 1} more constellations, ${from} to ${to}`, W / 2, y, W - 24); y += 24;
     ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText(`${cluesOf(from)} down to ${cluesOf(to)} clues. Played in order, one after another.`, W / 2, y, W - 24); y += 22;
+  } else if (id === 'bundle_zodiac') {
+    ctx.fillStyle = P.gold; ctx.font = `30px "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe UI Symbol", "DejaVu Sans", ${SERIF}`;
+    const gw = Math.min(46, (W - 40) / 6); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 2.5 * gw + (k % 6) * gw, y + 6 + (k / 6 | 0) * 46)); y += 100;
+    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('All 12 zodiac boards, one price', W / 2, y, W - 24); y += 24;
+    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Each sign draws its real constellation behind the grid.', W / 2, y, W - 24); y += 22;
   } else {
-    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('Medium + Hard levels and all 3 boards', W / 2, y, W - 24); y += 24;
+    ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('Medium + Hard levels and the 3 original boards', W / 2, y, W - 24); y += 24;
     ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Aurora, Nebula and Observatory. Anything you already own stays yours.', W / 2, y, W - 24); y += 22;
   }
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; fitText('Easy levels 1 to 30 are free forever.', W / 2, y, W - 24); y += 20;
@@ -841,11 +960,12 @@ function drawUnlock(t) {
   const bw = Math.min(360, W - 48), x0 = (W - bw) / 2; let by = H - safeB - 200;
   if (has(id)) {
     const lv = id === 'unlock_hard' ? 61 : 31;
-    if (id !== 'bundle_everything') { button(x0, by, bw, 50, `Play ${levelName(lv)}`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'level', level: lv }); }
+    if (id === 'bundle_zodiac') { button(x0, by, bw, 50, 'Choose a board', true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'boards' }); }
+    else if (id !== 'bundle_everything') { button(x0, by, bw, 50, `Play ${levelName(lv)}`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'level', level: lv }); }
     else { button(x0, by, bw, 50, 'Choose a board', true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'boards' }); }
   } else {
     button(x0, by, bw, 50, SHOP.busy ? 'Working…' : `Unlock ${pr.short} · ${SHOP.priceOf(id)} once`, true); mapButtons.push({ x: x0, y: by, w: bw, h: 50, act: 'buy', product: id });
-    if (id !== 'bundle_everything' && !has('bundle_everything')) { by += 60; button(x0, by, bw, 42, `Or everything · ${SHOP.priceOf('bundle_everything')} once`, false); mapButtons.push({ x: x0, y: by, w: bw, h: 42, act: 'unlock', product: 'bundle_everything' }); }
+    if ((id === 'unlock_medium' || id === 'unlock_hard') && !has('bundle_everything')) { by += 60; button(x0, by, bw, 42, `Or everything · ${SHOP.priceOf('bundle_everything')} once`, false); mapButtons.push({ x: x0, y: by, w: bw, h: 42, act: 'unlock', product: 'bundle_everything' }); }
   }
   by = H - safeB - 76; const hw = bw / 2 - 5;
   button(x0, by, hw, 40, 'Restore purchases', false); mapButtons.push({ x: x0, y: by, w: hw, h: 40, act: 'restore' });
@@ -862,6 +982,220 @@ function drawShopMsg(dt) {
 const skyCache = {};
 function mapSky(ab, size) { const k = ab + '|' + Math.round(size); if (!skyCache[k]) { const s = projectConst(ab, size, 0.12); s.bg = []; skyCache[k] = s; } return skyCache[k]; }
 
+// ================= BOARD ENGINE =================
+// A board = palette + optional backdrop image (www/boards/<id>.webp) + optional animated effect.
+// Everything is allocation-free per frame: arrays and gradients are built in fxInit() (on resize / board change).
+const BD = {}; // id -> { state:0 none|1 loading|2 ready|-1 missing, img, small }
+function ensureBackdrop(id, keepFull) {
+  const b = themeOf(id); if (!b.img) return null;
+  let e = BD[id];
+  if (!e) e = BD[id] = { state: 0, img: null, small: null };
+  if (e.state === 2 && keepFull && !e.img) e.state = 0; // full copy was dropped; fetch again
+  if (e.state === 0) {
+    e.state = 1;
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const sm = document.createElement('canvas'); sm.width = 144; sm.height = 256;
+        sm.getContext('2d').drawImage(im, 0, 0, 144, 256); e.small = sm;
+      } catch (err) {}
+      e.state = 2; e.img = (curBoard && curBoard.id === id) ? im : null; // keep the big decode only for the board in use
+      if (e.img && id === curBoard.id) fxInit();
+    };
+    im.onerror = () => { e.state = -1; };
+    im.src = 'boards/' + id + '.webp';
+  }
+  return e;
+}
+function backdropImg() { const e = curBoard.img && BD[curBoard.id]; return e && e.state === 2 && e.img ? e.img : null; }
+
+const FX = { n: 0, px: null, py: null, pv: null, pp: null, ps: null, pr: null, g: {}, sky: null, tmpR: null, tmpC: null, gl: { next: 5, until: 0, dx: 0, sl: [0, 0, 0, 0, 0, 0, 0, 0, 0] }, scan: null };
+function fxInit() {
+  const { W, H, gx, gy, gs } = layout; if (!W || !gs) return;
+  const b = curBoard, r = S.rng(11);
+  const n = b.fx === 'blossom' ? 26 : b.fx === 'abyss' ? 0 : b.fx === 'signal' ? 0 : b.zodiac ? 30 : 0;
+  FX.n = n; FX.px = new Float32Array(n); FX.py = new Float32Array(n); FX.pv = new Float32Array(n); FX.pp = new Float32Array(n); FX.ps = new Float32Array(n); FX.pr = new Float32Array(n);
+  for (let i = 0; i < n; i++) { FX.px[i] = r() * W; FX.py[i] = r() * H; FX.pv[i] = 0.5 + r(); FX.pp[i] = r() * 6.28; FX.ps[i] = 0.5 + r(); FX.pr[i] = r() * 6.28; }
+  // cached gradients (built once, not per frame)
+  const g = FX.g = {};
+  const band = ctx.createLinearGradient(0, gy - 26, 0, gy + gs + 26);
+  band.addColorStop(0, 'rgba(0,0,0,0)'); band.addColorStop(0.1, 'rgba(0,0,0,0.5)'); band.addColorStop(0.9, 'rgba(0,0,0,0.5)'); band.addColorStop(1, 'rgba(0,0,0,0)');
+  g.band = band;
+  const bot = ctx.createLinearGradient(0, gy + gs + 10, 0, H); bot.addColorStop(0, 'rgba(0,0,0,0)'); bot.addColorStop(0.35, 'rgba(0,0,0,0.4)'); bot.addColorStop(1, 'rgba(0,0,0,0.55)'); g.bot = bot;
+  const top = ctx.createLinearGradient(0, 0, 0, layout.header + 20); top.addColorStop(0, 'rgba(0,0,0,0.5)'); top.addColorStop(1, 'rgba(0,0,0,0)'); g.top = top;
+  if (b.zodiac) {
+    const sz = Math.min(W * 1.02, gs * 1.12);
+    FX.sky = projectConst(b.abbr, sz, 0.07); FX.skyX = W / 2 - sz / 2; FX.skyY = gy + gs / 2 - sz / 2;
+  } else FX.sky = null;
+  if (b.fx === 'abyss') {
+    const p = ctx.createRadialGradient(W / 2, H * 0.62, 10, W / 2, H * 0.62, H * 0.75);
+    p.addColorStop(0, 'rgba(190,20,40,1)'); p.addColorStop(1, 'rgba(190,20,40,0)'); g.pulse = p;
+    const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, H * 0.8);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.65)'); g.vig = v;
+  }
+  if (b.fx === 'signal') {
+    const c = document.createElement('canvas'); c.width = 1; c.height = 3; const x = c.getContext('2d'); x.fillStyle = 'rgba(0,0,0,0.30)'; x.fillRect(0, 0, 1, 1);
+    const sc = document.createElement('canvas'); sc.width = Math.ceil(W); sc.height = Math.ceil(H); const sx = sc.getContext('2d'); sx.fillStyle = sx.createPattern(c, 'repeat'); sx.fillRect(0, 0, sc.width, sc.height); FX.scan = sc;
+    const rb = ctx.createLinearGradient(0, 0, 0, 90); rb.addColorStop(0, 'rgba(90,255,210,0)'); rb.addColorStop(0.5, 'rgba(90,255,210,0.08)'); rb.addColorStop(1, 'rgba(90,255,210,0)'); g.roll = rb;
+    const hw = Math.max(1, Math.round(W / 2)), hh = Math.max(1, Math.round(H / 2));
+    if (!FX.tmpR) { FX.tmpR = document.createElement('canvas'); FX.tmpC = document.createElement('canvas'); }
+    FX.tmpR.width = FX.tmpC.width = hw; FX.tmpR.height = FX.tmpC.height = hh;
+  }
+}
+// Draw a backdrop image "cover" style into the box x,y,w,h from an Image or canvas.
+function drawCover(im, iw, ih, x, y, w, h) {
+  const sc = Math.max(w / iw, h / ih), sw = w / sc, sh = h / sc;
+  ctx.drawImage(im, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, y, w, h);
+}
+// The zodiac constellation, drawn large and softly glowing. acc = [r,g,b].
+function drawZodiacSky(sky, ox, oy, acc, alpha, t, tw) {
+  ctx.save(); ctx.translate(ox, oy); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); for (const e of sky.edges) { ctx.moveTo(e[0][0], e[0][1]); ctx.lineTo(e[1][0], e[1][1]); }
+  ctx.strokeStyle = rgba(acc, 0.08 * alpha); ctx.lineWidth = Math.max(5, sky.size / 40); ctx.stroke();
+  ctx.strokeStyle = rgba(acc, 0.42 * alpha); ctx.lineWidth = Math.max(1, sky.size / 190); ctx.stroke();
+  const vs = sky.verts, base = Math.max(1.4, sky.size / 90);
+  for (let i = 0; i < vs.length; i++) {
+    const k = tw ? 0.62 + 0.38 * Math.sin(t * 0.9 + i * 1.7) : 0.85, v = vs[i];
+    ctx.fillStyle = rgba(acc, 0.10 * k * alpha); ctx.beginPath(); ctx.arc(v[0], v[1], base * 4.2, 0, 6.28); ctx.fill();
+    ctx.fillStyle = rgba(acc, 0.95 * k * alpha); ctx.beginPath(); ctx.arc(v[0], v[1], base * (0.9 + 0.35 * k), 0, 6.28); ctx.fill();
+  }
+  if (sky.bg) for (const b of sky.bg) { ctx.fillStyle = `rgba(238,242,255,${0.10 + (6.2 - b[2]) * 0.05})`; ctx.beginPath(); ctx.arc(b[0], b[1], 0.8, 0, 6.28); ctx.fill(); }
+  ctx.restore();
+}
+function drawGlyphMark(glyph, cx, cy, px, acc, alpha) {
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = rgba(acc, alpha);
+  ctx.font = `400 ${px}px "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe UI Symbol", "DejaVu Sans", ${SANS}`; ctx.fillText(glyph, cx, cy); ctx.restore();
+}
+function spark(x, y, r, a, col) { // four-point star
+  ctx.fillStyle = col; ctx.globalAlpha = a; ctx.beginPath();
+  ctx.moveTo(x, y - r); ctx.lineTo(x + r * 0.18, y - r * 0.18); ctx.lineTo(x + r, y); ctx.lineTo(x + r * 0.18, y + r * 0.18);
+  ctx.lineTo(x, y + r); ctx.lineTo(x - r * 0.18, y + r * 0.18); ctx.lineTo(x - r, y); ctx.lineTo(x - r * 0.18, y - r * 0.18); ctx.closePath(); ctx.fill();
+}
+function petal(x, y, s, rot, col, a) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = a; ctx.fillStyle = col; ctx.beginPath();
+  ctx.moveTo(0, -s); ctx.bezierCurveTo(s * 0.9, -s * 0.5, s * 0.7, s * 0.6, 0, s); ctx.bezierCurveTo(-s * 0.7, s * 0.6, -s * 0.9, -s * 0.5, 0, -s); ctx.fill(); ctx.restore();
+}
+function heart(x, y, s, a, col) {
+  ctx.globalAlpha = a; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y + s * 0.9);
+  ctx.bezierCurveTo(x - s * 1.6, y - s * 0.1, x - s * 0.7, y - s * 1.2, x, y - s * 0.35); ctx.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.6, y - s * 0.1, x, y + s * 0.9); ctx.fill();
+}
+const PETAL_COL = ['#ffc4da', '#ffd9e6', '#f8a8c8', '#fff0f5'];
+const ABYSS_T = [ // tendrils: root x,y (fraction of W,H), angle, length (fraction of W), thickness, sway phase
+  [0, 0.26, 0.15, 0.30, 15, 0.3], [0, 0.62, -0.25, 0.34, 17, 1.7], [1, 0.40, Math.PI - 0.2, 0.32, 16, 2.4], [1, 0.78, Math.PI + 0.3, 0.36, 18, 4.0],
+  [0.22, 1, -1.2, 0.30, 15, 5.1], [0.82, 1, -1.9, 0.28, 14, 0.9], [0.5, 1.02, -1.57, 0.2, 12, 3.3]];
+const ABYSS_E = [[0.12, 0, 7, 11, 0], [0.88, 0, 6, 13, 3.1], [0.05, 0.965, 10, 9, 6.0], [0.95, 0.965, 9, 14, 1.4], [0.3, 0, 3.5, 8, 4.4]];
+function eyeOpen(t, per, off) { const ph = (t + off) % per; return ph < 0.3 ? 1 - Math.sin(ph / 0.3 * Math.PI) : 1; }
+function drawEye(x, y, rr, o, t) {
+  if (o < 0.04) return;
+  ctx.globalAlpha = 0.07; ctx.fillStyle = '#9be35a'; ctx.beginPath(); ctx.arc(x, y, rr * 1.9, 0, 6.28); ctx.fill();
+  ctx.globalAlpha = 0.9; ctx.fillStyle = '#c8e86a'; ctx.beginPath();
+  ctx.moveTo(x - rr * 1.5, y); ctx.quadraticCurveTo(x, y - rr * 1.6 * o, x + rr * 1.5, y); ctx.quadraticCurveTo(x, y + rr * 1.6 * o, x - rr * 1.5, y); ctx.fill();
+  ctx.fillStyle = '#7a0a1c'; ctx.beginPath(); ctx.ellipse(x + Math.sin(t * 0.3 + x) * rr * 0.25, y, rr * 0.28, rr * 0.9 * o, 0, 0, 6.28); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function drawTendril(x0, y0, a0, len, th, ph, t, N) {
+  let x = x0, y = y0; const step = len / N;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < N; i++) {
+    const k = i / N, a = a0 + Math.sin(t * 0.5 + ph + i * 0.45) * 0.5 * k + Math.sin(t * 0.23 + ph * 2) * 0.25 * k;
+    const nx = x + Math.cos(a) * step, ny = y + Math.sin(a) * step;
+    ctx.lineWidth = Math.max(1.2, th * (1 - k) * (1 - k * 0.3)); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+    x = nx; y = ny;
+  }
+}
+function glitchBackdrop(t) {
+  const { W, H } = layout, gl = FX.gl;
+  if (t < gl.until) {
+    const hw = FX.tmpR.width, hh = FX.tmpR.height, a = FX.tmpR.getContext('2d'), c = FX.tmpC.getContext('2d');
+    a.globalCompositeOperation = 'source-over'; c.globalCompositeOperation = 'source-over';
+    a.drawImage(canvas, 0, 0, hw, hh); a.globalCompositeOperation = 'multiply'; a.fillStyle = '#ff0000'; a.fillRect(0, 0, hw, hh);
+    c.drawImage(canvas, 0, 0, hw, hh); c.globalCompositeOperation = 'multiply'; c.fillStyle = '#00ffff'; c.fillRect(0, 0, hw, hh);
+    ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(FX.tmpR, -gl.dx, 0, W, H); ctx.drawImage(FX.tmpC, gl.dx, 0, W, H);
+    for (let k = 0; k < 3; k++) {
+      const y = gl.sl[k * 3] * H, h = gl.sl[k * 3 + 1] * H * 0.07 + 6, off = gl.sl[k * 3 + 2] * W * 0.16, sy = y / H * hh, sh = h / H * hh;
+      ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#000'; ctx.fillRect(0, y, W, h); ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(FX.tmpR, 0, sy, FX.tmpR.width, sh, off - gl.dx, y, W, h); ctx.drawImage(FX.tmpC, 0, sy, FX.tmpC.width, sh, off + gl.dx, y, W, h);
+    }
+    ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = 'rgba(80,255,220,0.10)'; ctx.fillRect(0, gl.sl[0] * H, W, 2);
+    ctx.restore();
+  } else if (t >= gl.next) {
+    const rr = Math.random; gl.until = t + 0.14 + rr() * 0.16; gl.next = gl.until + 3.5 + rr() * 6; gl.dx = 3 + rr() * 6;
+    for (let i = 0; i < 9; i += 3) { gl.sl[i] = 0.08 + rr() * 0.8; gl.sl[i + 1] = rr(); gl.sl[i + 2] = rr() * 2 - 1; }
+  }
+}
+// Behind the grid: backdrop treatment + the board's moving scene.
+function drawBoardFxBack(dt, t) {
+  const b = curBoard; if (!b.fx) return;
+  const { W, H, gx, gy, gs } = layout, d = REDUCED ? 0 : dt, tt = REDUCED ? 0 : t, acc = P.accRGB || [255, 255, 255];
+  if (backdropImg() && FX.g.band) {
+    ctx.fillStyle = FX.g.band; ctx.fillRect(0, gy - 26, W, gs + 52);
+    ctx.fillStyle = FX.g.bot; ctx.fillRect(0, gy + gs + 10, W, H - gy - gs - 10); ctx.fillStyle = FX.g.top; ctx.fillRect(0, 0, W, layout.header + 20);
+  }
+  if (b.zodiac) {
+    if (!FX.sky) fxInit();
+    drawGlyphMark(b.glyph, W / 2, gy + gs * 0.5, gs * 0.95, acc, 0.055);
+    drawZodiacSky(FX.sky, FX.skyX, FX.skyY, acc, 1, tt, !REDUCED);
+    // ambient motes by element
+    const el = b.fx, n = FX.n; ctx.fillStyle = P.acc;
+    for (let i = 0; i < n; i++) {
+      const s = FX.ps[i];
+      if (el === 'fire') { FX.py[i] -= d * 26 * FX.pv[i]; FX.px[i] += Math.sin(tt * 1.3 + FX.pp[i]) * d * 14; if (FX.py[i] < -8) { FX.py[i] = H + 8; } ctx.globalAlpha = 0.10 + 0.32 * s * (FX.py[i] / H); ctx.beginPath(); ctx.arc(FX.px[i], FX.py[i], 0.8 + s * 1.5, 0, 6.28); ctx.fill(); }
+      else if (el === 'earth') { FX.py[i] += Math.sin(tt * 0.4 + FX.pp[i]) * d * 8 - d * 3; FX.px[i] += Math.cos(tt * 0.3 + FX.pp[i]) * d * 7; if (FX.py[i] < -8) FX.py[i] = H + 8; if (FX.px[i] > W + 8) FX.px[i] = -8; if (FX.px[i] < -8) FX.px[i] = W + 8; ctx.globalAlpha = 0.14 + 0.3 * (0.5 + 0.5 * Math.sin(tt * 0.8 + FX.pp[i])); ctx.beginPath(); ctx.arc(FX.px[i], FX.py[i], 1.2 + s * 1.8, 0, 6.28); ctx.fill(); }
+      else if (el === 'air') { FX.px[i] += d * 38 * FX.pv[i]; if (FX.px[i] > W + 60) { FX.px[i] = -60; FX.py[i] = Math.random() * H; } ctx.globalAlpha = 0.07 + 0.08 * s; ctx.fillRect(FX.px[i], FX.py[i] + Math.sin(tt * 0.6 + FX.pp[i]) * 6, 22 + s * 40, 1); }
+      else { FX.py[i] -= d * 14 * FX.pv[i]; FX.px[i] += Math.sin(tt * 0.7 + FX.pp[i]) * d * 8; if (FX.py[i] < -10) FX.py[i] = H + 10; ctx.globalAlpha = 0.20 + 0.16 * s; ctx.strokeStyle = P.acc; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(FX.px[i], FX.py[i], 2 + s * 4, 0, 6.28); ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+  } else if (b.fx === 'abyss') {
+    ctx.fillStyle = FX.g.vig; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 0.05 + 0.045 * Math.sin(tt * 0.9); ctx.fillStyle = FX.g.pulse; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(84,14,40,0.8)';
+    for (const a of ABYSS_T) drawTendril(a[0] * W, a[1] * H, a[2], a[3] * W, a[4], a[5], tt, 11);
+    ctx.strokeStyle = 'rgba(130,210,90,0.28)';
+    for (const a of ABYSS_T) drawTendril(a[0] * W, a[1] * H, a[2], a[3] * W, a[4] * 0.12, a[5], tt, 11);
+    for (let i = 0; i < ABYSS_E.length; i++) {
+      const e = ABYSS_E[i], ex = e[0] * W, ey = e[1] === 0 ? layout.stripY + layout.stripSize * (0.2 + 0.12 * i) : e[1] * H;
+      drawEye(ex, ey, e[2], REDUCED ? 1 : eyeOpen(t, e[3], e[4]), tt);
+    }
+  } else if (b.fx === 'blossom') {
+    const n = FX.n;
+    for (let i = 0; i < n; i++) {
+      if (i % 5 === 0) continue; // every 5th petal is drawn in front, later
+      FX.py[i] += d * 22 * FX.pv[i]; FX.px[i] += Math.sin(tt * 0.5 + FX.pp[i]) * d * 14 + d * 6; FX.pr[i] += d * 0.5 * FX.pv[i];
+      if (FX.py[i] > H + 20) { FX.py[i] = -20; FX.px[i] = Math.random() * W; } if (FX.px[i] > W + 20) FX.px[i] = -20;
+      petal(FX.px[i], FX.py[i], 5 + FX.ps[i] * 5, FX.pr[i], PETAL_COL[i & 3], 0.55);
+    }
+    for (let i = 0; i < 14; i++) {
+      const x = (i * 97.3 % 1) * 0 + ((i * 0.6180339 + 0.1) % 1) * W, y = ((i * 0.7548776 + 0.05) % 1) * H, k = 0.5 + 0.5 * Math.sin(tt * 1.3 + i * 2.1);
+      if (i % 4 === 3) heart(x, y, 4 + k * 2, 0.15 + 0.35 * k, '#ffc2da'); else spark(x, y, 3 + k * 4, 0.2 + 0.65 * k, i & 1 ? '#ffe7a8' : '#ffffff');
+    }
+    ctx.globalAlpha = 1;
+  } else if (b.fx === 'signal') {
+    if (!REDUCED) glitchBackdrop(t);
+    const y = ((tt * 55) % (H + 180)) - 90; ctx.save(); ctx.translate(0, y); ctx.fillStyle = FX.g.roll; ctx.fillRect(0, 0, W, 90); ctx.restore();
+    // signal strength readout (flickers)
+    const f = REDUCED ? 0.8 : 0.55 + 0.45 * Math.sin(tt * 2.1) * Math.sin(tt * 5.3 + 1) , lvl = Math.max(1, Math.min(4, Math.round(2.4 + 2.2 * f)));
+    const sx = layout.pad + 2, sy = layout.header + 22;
+    ctx.fillStyle = 'rgba(90,255,200,0.55)'; ctx.font = `9px ${P.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText('SIGNAL', sx, sy - 12);
+    for (let k = 0; k < 4; k++) { ctx.globalAlpha = k < lvl ? 0.9 : 0.18; ctx.fillStyle = '#5cffc8'; ctx.fillRect(sx + k * 6, sy - 3 - k * 3, 4, 3 + k * 3); }
+    ctx.globalAlpha = 1;
+  }
+}
+// Over the grid and keypad: only things that leave numbers fully readable.
+function drawBoardFxFront(dt, t) {
+  const b = curBoard, { W, H } = layout;
+  if (b.fx === 'signal') { ctx.drawImage(FX.scan, 0, 0, W, H); }
+  else if (b.fx === 'blossom') {
+    const d = REDUCED ? 0 : dt, tt = REDUCED ? 0 : t;
+    for (let i = 0; i < FX.n; i += 5) {
+      FX.py[i] += d * 20 * FX.pv[i]; FX.px[i] += Math.sin(tt * 0.5 + FX.pp[i]) * d * 14 + d * 6; FX.pr[i] += d * 0.5 * FX.pv[i];
+      if (FX.py[i] > H + 20) { FX.py[i] = -20; FX.px[i] = Math.random() * W; } if (FX.px[i] > W + 20) FX.px[i] = -20;
+      petal(FX.px[i], FX.py[i], 7 + FX.ps[i] * 4, FX.pr[i], PETAL_COL[i & 3], 0.22);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
 // ---------------- main loop ----------------
 function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; const t = now / 1000;
@@ -873,7 +1207,7 @@ function frame(now) {
   else if (view === 'boards') drawBoards(t);
   else if (view === 'unlock') drawUnlock(t);
   if (SHOP.msg && (view === 'boards' || view === 'unlock' || view === 'map')) drawShopMsg(dt);
-  else if (view === 'play') { drawHeader(); drawStrip(t); drawGrid(t); drawPad(); drawAnims(dt); drawBack(); }
+  else if (view === 'play') { drawBoardFxBack(dt, t); drawHeader(); drawStrip(t); drawGrid(t); drawPad(); drawBoardFxFront(dt, t); drawAnims(dt); drawBack(); }
   else if (view === 'win') { drawWin(dt, t); drawAnims(dt); }
   ctx.restore();
   requestAnimationFrame(frame);
@@ -943,9 +1277,9 @@ function act(b) {
   resize();
 }
 canvas.addEventListener('pointerdown', e => { touchY0 = e.clientY; dragged = false; });
-canvas.addEventListener('pointermove', e => { if ((view === 'map' || view === 'boards') && e.buttons) { const dy = e.clientY - touchY0; if (Math.abs(dy) > 4) { dragged = true; mapScroll -= dy; touchY0 = e.clientY; } } });
+canvas.addEventListener('pointermove', e => { if ((view === 'map' || view === 'boards') && e.buttons) { const dy = e.clientY - touchY0; if (Math.abs(dy) > 4) { dragged = true; if (view === 'boards') boardScroll -= dy; else mapScroll -= dy; touchY0 = e.clientY; } } });
 canvas.addEventListener('pointerup', e => { if (!dragged) onTap(e.clientX, e.clientY); });
-canvas.addEventListener('wheel', e => { if (view === 'map') mapScroll += e.deltaY; }, { passive: true });
+canvas.addEventListener('wheel', e => { if (view === 'map') mapScroll += e.deltaY; else if (view === 'boards') boardScroll += e.deltaY; }, { passive: true });
 window.addEventListener('keydown', e => {
   if (view !== 'play') return;
   if (e.key >= '1' && e.key <= '9') place(+e.key);
@@ -959,6 +1293,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) save(
 window.addEventListener('pagehide', save);
 
 resize();
+if (!progress.board || !themeOf(progress.board).product || has(themeOf(progress.board).product)) applyTheme(progress.board || 'classic');
 requestAnimationFrame(frame);
 // deep link for a "5-minute reset" (e.g. from Night List): index.html?one or #one opens one puzzle
 if (/[?&#]one\b/.test(location.search + location.hash)) act({ act: 'one' });
