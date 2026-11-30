@@ -63,7 +63,7 @@ BOARDS.push(
 );
 function themeOf(id) { return BOARDS.find(b => b.id === id) || BOARDS[0]; }
 let curBoard = BOARDS[0];
-function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); if (layout.W) fxInit(); }
+function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); ensureEnding(curBoard.id); if (layout.W) fxInit(); }
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -680,10 +680,18 @@ function drawEnding(w, dt, t) {
   } else E.sky = null;
   Endings.prep(id, E);
   drawBoardFxBack(dt, t); Endings.back(id, E);
+  const pic = endingImg();
   drawGrid(t);
-  const veil = Math.min(1, Math.max(0, (E.t - 4.3) / 1.2)) * 0.72;
-  if (veil > 0.01) { ctx.globalAlpha = veil; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   Endings.front(id, E);
+  // the painting is the climax: it fades in over the drawn ending, then stays as the settled backdrop
+  if (pic) { const pk = Math.min(1, Math.max(0, (E.t - 2.2) / 2.6)); if (pk > 0.001) { ctx.globalAlpha = pk * pk * (3 - 2 * pk); drawCover(pic, pic.naturalWidth, pic.naturalHeight, 0, 0, W, H); ctx.globalAlpha = 1; } }
+  const veil = Math.min(1, Math.max(0, (E.t - 4.3) / 1.2)) * (pic ? 0.3 : 0.84);
+  if (veil > 0.01) { ctx.globalAlpha = veil; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  if (pic) { // board name stays on top of the painting
+    const na = Math.min(1, Math.max(0, (E.t - 3.4) / 1.0)); ctx.globalAlpha = na; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = E.css; ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 8; ctx.font = `700 24px ${SERIF}`;
+    ctx.fillText(((E.glyph ? E.glyph + '  ' : '') + String(E.name).toUpperCase()).trim(), W / 2, layout.safeT + 40); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+  }
   ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
 }
 function drawWin(dt, t) {
@@ -746,7 +754,7 @@ function drawWin(dt, t) {
     if (w.ending) { const tk = Math.min(1, Math.max(0, (w.t - 4.4) / 1.1)); k = tk * tk * (3 - 2 * tk); }   // facts fade in as the ending settles
     const by = H - layout.safeB - 96, bw = Math.min(360, W - 48), scoreTop = by - (oneMode ? 114 : 92);
     if (w.ending) {
-      ctx.fillStyle = P.bg; ctx.globalAlpha = 0.5 * k; roundRect(16, layout.safeT + 52, W - 32, scoreTop - layout.safeT - 62, 16); ctx.fill();
+      ctx.fillStyle = P.bg; ctx.globalAlpha = (endingImg() ? 0.6 : 0.5) * k; roundRect(16, layout.safeT + 52, W - 32, scoreTop - layout.safeT - 62, 16); ctx.fill();
       ctx.globalAlpha = 0.58 * kb; roundRect(16, scoreTop, W - 32, by + 106 - scoreTop, 16); ctx.fill(); ctx.globalAlpha = 1;
     }
     const sky = projectConst(G.abbr, Math.min(W * 0.72, 300), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
@@ -1045,6 +1053,20 @@ function ensureBackdrop(id, keepFull) {
   }
   return e;
 }
+// Painted ending (www/boards/end_<id>.webp): loaded early so it never pops in; only the current board's big decode is kept. Missing file = no painting.
+const ED = {}; // id -> { state:0|1|2|-1, img }
+function ensureEnding(id) {
+  for (const k in ED) if (k !== id && ED[k].img) { ED[k].img = null; if (ED[k].state === 2) ED[k].state = 0; }
+  const b = themeOf(id); if (!b.img) return;
+  let e = ED[id]; if (!e) e = ED[id] = { state: 0, img: null };
+  if (e.state === 0) {
+    e.state = 1; const im = new Image();
+    im.onload = () => { e.state = 2; e.img = (curBoard && curBoard.id === id) ? im : null; if (!e.img) e.state = 0; };
+    im.onerror = () => { e.state = -1; };
+    im.src = 'boards/end_' + id + '.webp';
+  }
+}
+function endingImg() { const e = ED[curBoard.id]; return e && e.state === 2 && e.img ? e.img : null; }
 function backdropImg() { const e = curBoard.img && BD[curBoard.id]; return e && e.state === 2 && e.img ? e.img : null; }
 
 const FX = { n: 0, px: null, py: null, pv: null, pp: null, ps: null, pr: null, g: {}, sky: null, tmpR: null, tmpC: null, gl: { next: 5, until: 0, dx: 0, sl: [0, 0, 0, 0, 0, 0, 0, 0, 0] }, scan: null };
