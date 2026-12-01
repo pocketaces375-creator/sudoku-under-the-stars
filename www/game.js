@@ -703,7 +703,8 @@ function drawEnding(w, dt, t) {
       const lox = (W - sz) / 2, loy = layout.safeT + 60;
       drawConstellation(ls, lox, loy, Math.min(1, E.t / 1.6), la, true);
       ctx.globalAlpha = la * Math.min(1, Math.max(0, (E.t - 0.5) / 0.6)); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = P.ink; ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 8; ctx.font = `600 28px ${SERIF}`; ctx.fillText(G.name, W / 2, loy + sz + 22); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+      ctx.font = `600 28px ${SERIF}`; { const nw = ctx.measureText(G.name).width + 36, ga = ctx.globalAlpha; ctx.globalAlpha = ga * 0.72; ctx.fillStyle = P.bg; roundRect((W - nw) / 2, loy + sz - 10, nw, 46, 14); ctx.fill(); ctx.globalAlpha = ga; } // dark plate so the name reads over the grid digits
+      ctx.fillStyle = P.ink; ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 8; ctx.fillText(G.name, W / 2, loy + sz + 22); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
     }
   }
   // the painting is the climax: it fades in over the drawn ending, then stays as the settled backdrop
