@@ -625,6 +625,7 @@ function secretPos() {
   return [layout.stripX + seg[sc.pt][0], layout.stripY + seg[sc.pt][1], sc];
 }
 function drawStrip(t) {
+  if (backdropImg()) return; // custom board art: the board's painting stays clean (no star strip over it)
   const sky = G.sky, ox = layout.stripX, oy = layout.stripY;
   drawConstellation(sky, ox, oy, G.lit / 27, 1, !REDUCED);
   const sp = secretPos();
@@ -829,7 +830,7 @@ function drawTitle(t) {
   const { W, H } = layout;
   if (!titleSky) titleSky = projectConst('Ori', Math.min(W * 0.7, 300), 0.1);
   const ox = (W - titleSky.size) / 2, oy = H * 0.30;
-  drawConstellation(titleSky, ox, oy, (Math.sin(t * 0.6) + 1) / 2, 1, !REDUCED);
+  if (!backdropImg()) drawConstellation(titleSky, ox, oy, (Math.sin(t * 0.6) + 1) / 2, 1, !REDUCED); // custom board art: show only the art
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('The Lucid Mind Collection', W / 2, H * 0.14);
   ctx.fillStyle = P.ink; ctx.font = `600 40px ${SERIF}`; ctx.fillText('Sudoku', W / 2, H * 0.14 + 52); ctx.fillText('Under the Stars', W / 2, H * 0.14 + 96);
@@ -903,8 +904,9 @@ function drawBoardPreview(b, x, y, size) {
     g.addColorStop(0, t.glow); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x, y, size, size);
     if (t.glow2) { const g2 = ctx.createRadialGradient(x, y + size, 2, x, y + size, size * 0.9); g2.addColorStop(0, t.glow2); g2.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g2; ctx.fillRect(x, y, size, size); }
   }
-  // the board's own look, frozen
-  if (b.zodiac) {
+  // the board's own look, frozen (skipped when its painted art is showing)
+  if (e && e.small) {}
+  else if (b.zodiac) {
     drawGlyphMark(b.glyph, x + size / 2, y + size / 2, size * 0.9, t.accRGB, 0.07);
     const sk = mapSky(b.abbr, Math.round(size * 1.05)); drawZodiacSky(sk, x + (size - sk.size) / 2, y + (size - sk.size) / 2, t.accRGB, 1, 0, false);
   } else if (b.fx === 'abyss') {
@@ -924,7 +926,7 @@ function drawBoardPreview(b, x, y, size) {
   for (let i = 0; i <= 9; i++) { const bold = i % 3 === 0; ctx.strokeStyle = bold ? t.gridBold : t.grid; ctx.lineWidth = bold ? 1.4 : 0.7; ctx.beginPath(); ctx.moveTo(gx, gy + i * c); ctx.lineTo(gx + gs, gy + i * c); ctx.moveTo(gx + i * c, gy); ctx.lineTo(gx + i * c, gy + gs); ctx.stroke(); }
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `600 ${c * 0.62}px ${t.font || SANS}`;
   [[0, 0, 5, 1], [1, 3, 7, 1], [2, 7, 3, 0], [4, 4, 9, 0], [5, 1, 2, 1], [6, 6, 8, 1], [7, 2, 4, 0], [8, 8, 1, 1], [3, 5, 6, 1]].forEach(([r, cc, n, given]) => { ctx.fillStyle = given ? t.given : t.entered; ctx.fillText(n, gx + cc * c + c / 2, gy + r * c + c / 2 + 1); });
-  if (b.fx === 'signal') { ctx.fillStyle = 'rgba(0,0,0,0.28)'; for (let yy = y; yy < y + size; yy += 3) ctx.fillRect(x, yy, size, 1); ctx.fillStyle = 'rgba(255,60,90,0.35)'; ctx.fillRect(x + 2, y + size * 0.38, size * 0.5, 2); ctx.fillStyle = 'rgba(60,255,255,0.35)'; ctx.fillRect(x + size * 0.45, y + size * 0.38 + 2, size * 0.5, 2); }
+  if (b.fx === 'signal' && !(e && e.small)) { ctx.fillStyle = 'rgba(0,0,0,0.28)'; for (let yy = y; yy < y + size; yy += 3) ctx.fillRect(x, yy, size, 1); ctx.fillStyle = 'rgba(255,60,90,0.35)'; ctx.fillRect(x + 2, y + size * 0.38, size * 0.5, 2); ctx.fillStyle = 'rgba(60,255,255,0.35)'; ctx.fillRect(x + size * 0.45, y + size * 0.38 + 2, size * 0.5, 2); }
   ctx.restore();
 }
 function shopHeader(title, sub) {
@@ -1209,6 +1211,7 @@ function drawBoardFxBack(dt, t) {
     ctx.fillStyle = FX.g.band; ctx.fillRect(0, gy - 26, W, gs + 52);
     ctx.fillStyle = FX.g.bot; ctx.fillRect(0, gy + gs + 10, W, H - gy - gs - 10); ctx.fillStyle = FX.g.top; ctx.fillRect(0, 0, W, layout.header + 20);
   }
+  if (backdropImg()) return; // painted art loaded: show only the board's own background (no overlay effects)
   if (b.zodiac) {
     if (!FX.sky) fxInit();
     drawGlyphMark(b.glyph, W / 2, gy + gs * 0.5, gs * 0.95, acc, 0.055);
@@ -1261,6 +1264,7 @@ function drawBoardFxBack(dt, t) {
 // Over the grid and keypad: only things that leave numbers fully readable.
 function drawBoardFxFront(dt, t) {
   const b = curBoard, { W, H } = layout;
+  if (backdropImg()) return;
   if (b.fx === 'signal') { ctx.drawImage(FX.scan, 0, 0, W, H); }
   else if (b.fx === 'blossom') {
     const d = REDUCED ? 0 : dt, tt = REDUCED ? 0 : t;
