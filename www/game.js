@@ -116,6 +116,15 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 let progress = store.get('sus.progress', { unlocked: 1, best: {}, done: {}, sound: true });
+// A damaged or half-written save must never stop the app from opening: repair anything that is not the right shape.
+const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
+if (!isObj(progress)) progress = {};
+if (!(progress.unlocked >= 1)) progress.unlocked = 1;
+if (!isObj(progress.best)) progress.best = {};
+if (!isObj(progress.done)) progress.done = {};
+if (progress.bestTime !== undefined && !isObj(progress.bestTime)) delete progress.bestTime;
+if (typeof progress.sound !== 'boolean') progress.sound = true;
+if (progress.board !== undefined && typeof progress.board !== 'string') delete progress.board;
 
 // ---------------- shop: one-time purchases through Google Play ----------------
 // Easy (1-30) is free forever. Medium and Hard are one-time unlocks; Everything unlocks all.
@@ -136,6 +145,7 @@ const PRODUCTS = {
 ZODIAC.forEach(z => { PRODUCTS['board_zodiac_' + z[0]] = { name: z[1] + ' board', short: z[1], price: '$0.99', what: 'A zodiac board.' }; });
 const PRODUCT_IDS = Object.keys(PRODUCTS);
 let owned = store.get('sus.owned', {});
+if (!isObj(owned)) owned = {};
 // bundle_everything = Medium + Hard + the 3 original boards. bundle_zodiac = all 12 zodiac boards.
 const EVERYTHING = ['unlock_medium', 'unlock_hard', 'board_aurora', 'board_nebula', 'board_observatory'];
 function has(id) {
@@ -143,6 +153,7 @@ function has(id) {
   if (owned.bundle_everything && EVERYTHING.includes(id)) return true;
   if (owned.bundle_zodiac && id.indexOf('board_zodiac_') === 0) return true;
   if (id === 'bundle_zodiac') return ZODIAC.every(z => owned['board_zodiac_' + z[0]]);
+  if (id === 'bundle_everything') return EVERYTHING.every(e => owned[e]); // nothing left in the pack to buy
   return false;
 }
 function tierProduct(l) { return l <= 30 ? null : l <= 60 ? 'unlock_medium' : 'unlock_hard'; }
@@ -197,6 +208,9 @@ const SHOP = {
       if (loud) this.say(found.length ? 'Restored: ' + found.join(', ') + '.' : 'No purchases found for this Google account.');
     } catch (e) { if (loud) this.say('Could not reach Google Play. Your saved purchases still work.'); }
   },
+  // Back in the foreground: quietly re-check Google Play (a pending purchase may have completed meanwhile).
+  lastSync: 0,
+  resync() { if (this.busy || !this.plugin || !this.available || Date.now() - this.lastSync < 30000) return; this.lastSync = Date.now(); this.sync(false).catch(() => {}); },
   async restore() {
     if (this.busy) return; this.busy = true;
     try { if (this.plugin && this.available) { try { await this.plugin.restorePurchases(); } catch (e) {} } await this.sync(true); }
@@ -311,6 +325,7 @@ function onePuzzleLevel() {
 let toast = null;
 
 function newGame(level) {
+  anims = []; particles = []; toast = null; // nothing from the last puzzle may land on this one
   const argo = level === 89;
   const abbr = argo ? 'ARGO' : ORDER[level - 1];
   const gen = S.generate(seedOf(level), argo ? 24 : cluesOf(level));
@@ -328,11 +343,27 @@ function newGame(level) {
   store.set('sus.save', serialize());
 }
 function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + (Date.now() - g.started), fact: g.fact, board: curBoard.id }; }
+// A saved game is only used if it is complete and sane; anything else is ignored (the player just starts fresh).
+function loadSave() {
+  const sv = store.get('sus.save', null);
+  if (!isObj(sv) || !Number.isInteger(sv.level) || sv.level < 1 || sv.level > 89) return null;
+  const arr = (a) => Array.isArray(a) && a.length === 81;
+  if (!arr(sv.grid) || !arr(sv.notes) || !arr(sv.wrong)) return null;
+  if (!sv.grid.every(v => Number.isInteger(v) && v >= 0 && v <= 9) || !sv.notes.every(v => Number.isInteger(v) && v >= 0 && v < 1024)) return null;
+  return sv;
+}
 function resume(sv) {
   newGame(sv.level);
-  G.grid = sv.grid; G.notes = sv.notes; G.wrong = sv.wrong; G.score = sv.score; G.combo = sv.combo; G.mistakes = sv.mistakes; G.hints = sv.hints;
-  G.unitsDone = new Set(sv.unitsDone); G.elapsed = sv.elapsed; G.started = Date.now(); G.fact = sv.fact || G.fact;
+  const num = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0);
+  for (let k = 0; k < 81; k++) {
+    if (G.puzzle[k]) continue; // given digits always come from the puzzle itself
+    G.grid[k] = sv.grid[k]; G.notes[k] = G.grid[k] ? 0 : sv.notes[k]; G.wrong[k] = !!G.grid[k] && G.grid[k] !== G.solution[k];
+  }
+  G.score = num(sv.score); G.combo = Math.min(8, num(sv.combo)); G.mistakes = num(sv.mistakes); G.hints = num(sv.hints);
+  G.elapsed = num(sv.elapsed); G.started = Date.now(); if (typeof sv.fact === 'string' && sv.fact) G.fact = sv.fact;
+  G.unitsDone = new Set(); for (let r = 0; r < 9; r++) for (const u of ['r' + r, 'c' + r, 'b' + r]) if (unitComplete(u)) G.unitsDone.add(u);
   G.lit = G.unitsDone.size;
+  if (G.grid.every((v, k) => v === G.solution[k])) { const e = G.puzzle.findIndex(v => !v); if (e >= 0) G.grid[e] = 0; } // never resume into an already-finished board
 }
 function save() { if (G && view === 'play') store.set('sus.save', serialize()); }
 
@@ -407,7 +438,7 @@ function cellCenter(i) { const r = i / 9 | 0, c = i % 9; return [layout.gx + c *
 function padCenter(n) { return layout.padPos[n - 1]; }
 function ease(t) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t; }
 function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
-function fmt(n) { return n.toLocaleString('en-US'); }
+function fmt(n) { return (Number(n) || 0).toLocaleString('en-US'); }
 function addScore(n) { G.score = Math.max(0, G.score + n); }
 function showToast(text, color) { toast = { text, color: color || P.cyan, t: 0 }; }
 
@@ -417,12 +448,14 @@ function place(n) {
   const i = G.sel;
   if (G.notesMode) { G.notes[i] ^= (1 << n); if (G.grid[i]) G.grid[i] = 0; SFX.note(); save(); return; }
   if (G.grid[i] === n && !G.wrong[i]) return;
+  if (anims.some(a => a.kind === 'orb' && a.i === i)) return; // one digit in flight per cell: no double scoring from fast taps
   SFX.launch();
   const [x0, y0] = padCenter(n), [x1, y1] = cellCenter(i);
   anims.push({ kind: 'orb', n, i, x0, y0, x1, y1, t: 0, dur: REDUCED ? 0.01 : 0.34 });
 }
 function land(a) {
   const i = a.i, n = a.n;
+  if (view !== 'play' || !G || G.puzzle[i] || (G.grid[i] === n && !G.wrong[i])) return; // late or duplicate arrival: ignore
   G.notes[i] = 0;
   if (n === G.solution[i]) {
     G.grid[i] = n; G.wrong[i] = false; G.combo = Math.min(G.combo + 1, 8);
@@ -453,6 +486,7 @@ function erase() {
   G.grid[i] = 0; G.wrong[i] = false; G.notes[i] = 0; SFX.erase(); save();
 }
 function hint() {
+  if (anims.some(a => a.kind === 'orb')) return; // one at a time: spamming Hint must not charge for hints that never land
   const empties = []; for (let i = 0; i < 81; i++) if (!G.grid[i] || G.wrong[i]) empties.push(i);
   if (!empties.length) return;
   const i = G.sel >= 0 && (!G.grid[G.sel] || G.wrong[G.sel]) && !G.puzzle[G.sel] ? G.sel : empties[Math.floor(Math.random() * empties.length)];
@@ -467,6 +501,7 @@ function burst(x, y, color, n) {
 
 // ---------------- win: the black hole ----------------
 function startWin() {
+  if (view === 'win') return; // a puzzle can only be won once
   view = 'win'; G.sel = -1;
   const timeBonus = Math.max(0, 3000 - Math.floor(G.elapsed / 1000) * 3);
   const finalScore = G.score + timeBonus + (G.mistakes === 0 ? 1000 : 0);
@@ -776,22 +811,32 @@ function drawWin(dt, t) {
     let k = w.phase === 'reveal' ? Math.min(1, w.t / (0.8 * T)) : 0;
     const kb = w.ending ? Math.min(1, w.t / 0.5) : k;                         // score + buttons: visible from the first moment of an ending
     if (w.ending) { const tk = Math.min(1, Math.max(0, (w.t - 4.4) / 1.1)); k = tk * tk * (3 - 2 * tk); }   // facts fade in as the ending settles
-    const by = H - layout.safeB - 96, bw = Math.min(360, W - 48), scoreTop = by - (oneMode ? 114 : 92);
+    const by = H - layout.safeB - 112, bw = Math.min(360, W - 48), scoreTop = by - (oneMode ? 114 : 92);
     if (w.ending) {
       ctx.fillStyle = P.bg; ctx.globalAlpha = (endingImg() ? 0.6 : 0.5) * k; roundRect(16, layout.safeT + 52, W - 32, scoreTop - layout.safeT - 62, 16); ctx.fill();
       ctx.globalAlpha = 0.58 * kb; roundRect(16, scoreTop, W - 32, by + 106 - scoreTop, 16); ctx.fill(); ctx.globalAlpha = 1;
     }
-    const sky = projectConst(G.abbr, Math.min(W * 0.72, 300), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
+    // Small screens: shrink the constellation (then the text) so the facts never run into the score.
+    const hole = HOLES[G.abbr], holeText = hole ? `That was no ordinary collapse. ${hole[0]} is real, and it is here — ${hole[1]}.` : '';
+    const countLines = (text, maxW) => { let n = 1, line = ''; for (const wd of text.split(' ')) { const test = line ? line + ' ' + wd : wd; if (ctx.measureText(test).width > maxW && line) { n++; line = wd; } else line = test; } return n; };
+    const avail = scoreTop - (layout.safeT + 60) - 6;
+    let fpx = 15, flh = 22, textH = 0;
+    for (;;) {
+      ctx.font = `${fpx}px ${SERIF}`; textH = 24 + 24 + 30 + countLines(G.fact, W - 56) * flh + 20;
+      if (hole) { ctx.font = `italic ${fpx - 1}px ${SERIF}`; textH += countLines(holeText, W - 60) * (flh - 2) + 4; }
+      if (avail - textH >= 90 || fpx <= 11) break;
+      fpx--; flh -= 2;
+    }
+    const sky = projectConst(G.abbr, Math.max(60, Math.min(W * 0.72, 300, avail - textH)), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
     drawConstellation(sky, ox, oy, 1, k, !REDUCED);   // always the LEVEL's constellation
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     let y = oy + sky.size + 24;
     ctx.fillStyle = P.ink; ctx.font = `600 30px ${SERIF}`; ctx.fillText(G.name, W / 2, y); y += 24;
     ctx.fillStyle = P.gold; ctx.font = `italic 16px ${SERIF}`; ctx.fillText(G.meaning, W / 2, y); y += 30;
-    ctx.fillStyle = P.ink; ctx.font = `15px ${SERIF}`; y = wrapText(G.fact, W / 2, y, W - 56, 22); y += 10;
-    const hole = HOLES[G.abbr];
+    ctx.fillStyle = P.ink; ctx.font = `${fpx}px ${SERIF}`; y = wrapText(G.fact, W / 2, y, W - 56, flh); y += 10;
     if (hole) {
-      ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`;
-      y = wrapText(`That was no ordinary collapse. ${hole[0]} is real, and it is here — ${hole[1]}.`, W / 2, y, W - 60, 20); y += 4;
+      ctx.fillStyle = P.gold; ctx.font = `italic ${fpx - 1}px ${SERIF}`;
+      y = wrapText(holeText, W / 2, y, W - 60, flh - 2); y += 4;
     }
     y += 10;
     ctx.globalAlpha = kb; if (w.ending) y = scoreTop + 22;
@@ -848,7 +893,7 @@ function drawTitle(t) {
   else { ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('88 constellations. One puzzle each.', W / 2, oy + titleSky.size + 30); }
   if (sh) { ctx.fillStyle = P.gold; ctx.font = `italic 13px ${SERIF}`; ctx.fillText(`The ${sh.name} are falling tonight.`, W / 2, oy + titleSky.size + 52); }
   const bw = Math.min(320, W - 48), by = H - layout.safeB - 150;
-  const sv = store.get('sus.save', null);
+  const sv = loadSave();
   mapButtons = [];
   if (sv && levelOpen(sv.level)) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
   const mw = Math.round(bw * 0.56), ow = bw - mw - 10;
@@ -900,7 +945,7 @@ function drawMap(t) {
   ctx.restore();
 }
 // ---------------- boards & unlock screens ----------------
-let shopBack = 'title', unlockFor = 'unlock_medium';
+let shopBack = 'title', unlockFor = 'unlock_medium', unlockFrom = '';
 function drawBoardPreview(b, x, y, size) {
   const t = Object.assign({}, BASE_P, b.t);
   ctx.save(); roundRect(x, y, size, size, 8); ctx.clip();
@@ -980,7 +1025,7 @@ function drawBoards(t) {
     for (const b of BOARDS) {
       if (b.group !== g) continue;
       if (vis(y, rowH)) {
-        const inUse = (progress.board || 'classic') === b.id, mine = !b.product || has(b.product);
+        const inUse = curBoard.id === b.id, mine = !b.product || has(b.product);
         ctx.fillStyle = inUse ? 'rgba(216,178,92,0.10)' : 'rgba(238,242,255,0.05)'; roundRect(x, y, cw, rowH, 12); ctx.fill();
         ctx.strokeStyle = inUse ? P.gold : 'rgba(238,242,255,0.14)'; ctx.lineWidth = 1; roundRect(x, y, cw, rowH, 12); ctx.stroke();
         const ps = rowH - 16; drawBoardPreview(b, x + 8, y + 8, ps);
@@ -994,7 +1039,7 @@ function drawBoards(t) {
         ctx.textAlign = 'right'; ctx.fillStyle = inUse ? P.gold : mine ? P.cyan : P.ink; ctx.font = `600 13px ${SANS}`; ctx.fillText(label, x + cw - 14, y + 30);
         if (!mine) { ctx.fillStyle = P.dim; ctx.font = `11px ${SANS}`; ctx.fillText('one-time', x + cw - 14, y + 48); }
       }
-      const inUse2 = (progress.board || 'classic') === b.id, mine2 = !b.product || has(b.product);
+      const inUse2 = curBoard.id === b.id, mine2 = !b.product || has(b.product);
       if (!inUse2) tap(y, rowH, mine2 ? { act: 'useboard', board: b.id } : { act: 'buy', product: b.product });
       y += rowH + 8;
     }
@@ -1345,11 +1390,11 @@ function onTap(x, y) {
 }
 function act(b) {
   SFX.tap();
-  if (b.act === 'one') { oneMode = true; breakDone = false; const sv = store.get('sus.save', null); if (sv && levelOpen(sv.level)) resume(sv); else newGame(onePuzzleLevel()); view = 'play'; resize(); return; }
+  if (b.act === 'one') { oneMode = true; breakDone = false; const sv = loadSave(); if (sv && levelOpen(sv.level)) resume(sv); else newGame(onePuzzleLevel()); view = 'play'; resize(); return; }
   if (b.act === 'donebreak') { oneMode = false; breakDone = true; view = 'title'; resize(); return; }
   if (['start', 'continue', 'level', 'next', 'again', 'argo'].includes(b.act)) { oneMode = false; breakDone = false; }
   if (b.act === 'start') { newGame(1); view = 'play'; }
-  else if (b.act === 'continue') { const sv = store.get('sus.save', null); if (sv) { resume(sv); view = 'play'; } }
+  else if (b.act === 'continue') { const sv = loadSave(); if (sv) { resume(sv); view = 'play'; } }
   else if (b.act === 'map') { view = 'map'; }
   else if (b.act === 'title') { view = 'title'; }
   else if (b.act === 'sound') { progress.sound = !progress.sound; store.set('sus.progress', progress); }
@@ -1358,8 +1403,8 @@ function act(b) {
   else if (b.act === 'again') { newGame(G.level); view = 'play'; }
   else if (b.act === 'argo') { newGame(89); view = 'play'; }
   else if (b.act === 'boards') { shopBack = view === 'unlock' ? shopBack : view; view = 'boards'; SHOP.say(''); }
-  else if (b.act === 'unlock') { shopBack = view === 'boards' || view === 'unlock' ? shopBack : view; unlockFor = b.product; view = 'unlock'; SHOP.say(''); }
-  else if (b.act === 'back') { view = shopBack === 'win' ? 'map' : (shopBack || 'title'); }
+  else if (b.act === 'unlock') { unlockFrom = view; shopBack = view === 'boards' || view === 'unlock' ? shopBack : view; unlockFor = b.product; view = 'unlock'; SHOP.say(''); }
+  else if (b.act === 'back') { if (view === 'unlock' && unlockFrom === 'boards') view = 'boards'; else view = shopBack === 'win' ? 'map' : (shopBack || 'title'); unlockFrom = ''; }
   else if (b.act === 'buy') { SHOP.buy(b.product); }
   else if (b.act === 'restore') { SHOP.restore(); }
   else if (b.act === 'useboard') { progress.board = b.board; store.set('sus.progress', progress); applyTheme(b.board); }
@@ -1378,7 +1423,12 @@ window.addEventListener('keydown', e => {
   else if (e.key.startsWith('Arrow') && G.sel >= 0) { const r = G.sel / 9 | 0, c = G.sel % 9; const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key]; G.sel = Math.max(0, Math.min(8, r + d[0])) * 9 + Math.max(0, Math.min(8, c + d[1])); }
 });
 window.addEventListener('resize', resize);
-document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+// The clock stops while the app is in the background and picks up again when it comes back.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { save(); hiddenAt = Date.now(); }
+  else { if (hiddenAt && G && view === 'play') G.started += Date.now() - hiddenAt; hiddenAt = 0; lastT = performance.now(); SHOP.resync(); }
+});
 window.addEventListener('pagehide', save);
 
 resize();
