@@ -63,7 +63,22 @@ BOARDS.push(
 );
 function themeOf(id) { return BOARDS.find(b => b.id === id) || BOARDS[0]; }
 let curBoard = BOARDS[0];
-function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); ensureEnding(curBoard.id); if (layout.W) fxInit(); }
+// Nov 30 BOARDSKY (Adam): a zodiac board always shows its own sign (name, meaning, lines, facts), never the level's
+// constellation (that made every board read "Orion, the Hunter" on level 1). Special boards show their own name and line.
+const BOARD_LORE = {"abyss": "Far below the starlight, something ancient keeps its eyes open. You solved this one under its watch.", "blossom": "Petals drift, pearls catch the light, and every row falls into place like spring.", "signal": "A faint transmission from deep space, decoded one number at a time. Signal restored."};
+function boardSky() {
+  if (!G) return;
+  if (!G.lvl) G.lvl = { abbr: G.abbr, name: G.name, meaning: G.meaning, fact: G.fact };
+  const b = curBoard, L = G.lvl;
+  if (b.zodiac && SKY.C[b.abbr]) {
+    const c = SKY.C[b.abbr]; G.abbr = b.abbr; G.name = c.name; G.meaning = c.meaning;
+    G.fact = c.facts[(progress.done[G.level] || 0) % c.facts.length];
+  } else if (b.group === 'special') {
+    G.abbr = L.abbr; G.name = b.name; G.meaning = b.blurb.replace(/\.$/, ''); G.fact = BOARD_LORE[b.id] || b.blurb;
+  } else { G.abbr = L.abbr; G.name = L.name; G.meaning = L.meaning; G.fact = L.fact; }
+  if (layout.W) G.sky = projectConst(G.abbr, layout.stripSize, 0.1);
+}
+function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); ensureEnding(curBoard.id); if (layout.W) fxInit(); boardSky(); }
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -321,6 +336,7 @@ function newGame(level) {
     unitsDone: new Set(), started: Date.now(), elapsed: 0, lit: 0, popped: Array(81).fill(0), sky: null,
     secret: null, secretTaps: 0, nova: 0, split: 0, shower: showerToday()
   };
+  boardSky();
   store.set('sus.save', serialize());
 }
 function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + (Date.now() - g.started), fact: g.fact }; }
@@ -757,14 +773,15 @@ function drawWin(dt, t) {
       ctx.fillStyle = P.bg; ctx.globalAlpha = (endingImg() ? 0.6 : 0.5) * k; roundRect(16, layout.safeT + 52, W - 32, scoreTop - layout.safeT - 62, 16); ctx.fill();
       ctx.globalAlpha = 0.58 * kb; roundRect(16, scoreTop, W - 32, by + 106 - scoreTop, 16); ctx.fill(); ctx.globalAlpha = 1;
     }
+    const noSky = curBoard.group === 'special';   // Nov 30 BOARDSKY: special boards have no constellation; never show the level's one
     const sky = projectConst(G.abbr, Math.min(W * 0.72, 300), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
-    drawConstellation(sky, ox, oy, 1, k, !REDUCED);
+    if (!noSky) drawConstellation(sky, ox, oy, 1, k, !REDUCED);
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    let y = oy + sky.size + 24;
+    let y = noSky ? oy + sky.size * 0.55 : oy + sky.size + 24;
     ctx.fillStyle = P.ink; ctx.font = `600 30px ${SERIF}`; ctx.fillText(G.name, W / 2, y); y += 24;
     ctx.fillStyle = P.gold; ctx.font = `italic 16px ${SERIF}`; ctx.fillText(G.meaning, W / 2, y); y += 30;
     ctx.fillStyle = P.ink; ctx.font = `15px ${SERIF}`; y = wrapText(G.fact, W / 2, y, W - 56, 22); y += 10;
-    const hole = HOLES[G.abbr];
+    const hole = noSky ? null : HOLES[G.abbr];
     if (hole) {
       ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`;
       y = wrapText(`That was no ordinary collapse. ${hole[0]} is real, and it is here — ${hole[1]}.`, W / 2, y, W - 60, 20); y += 4;
