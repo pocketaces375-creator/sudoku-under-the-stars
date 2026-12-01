@@ -68,6 +68,7 @@
   }
   // glyph + name of the sign
   function label(e, a) {
+    a *= (e.lf == null ? 1 : e.lf); // BOARDSKY: the skin's sign leaves before the level's constellation facts settle
     if (a <= 0.01) return; const c = e.ctx; L(c); blob(c, e.spA, e.cx, e.safeT + 34, 90, a * 0.35); N(c);
     c.globalAlpha = a; c.fillStyle = e.css; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.font = `700 30px ${e.serif}`; if ('letterSpacing' in c) c.letterSpacing = '3px';

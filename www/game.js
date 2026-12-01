@@ -63,22 +63,11 @@ BOARDS.push(
 );
 function themeOf(id) { return BOARDS.find(b => b.id === id) || BOARDS[0]; }
 let curBoard = BOARDS[0];
-// Nov 30 BOARDSKY (Adam): a zodiac board always shows its own sign (name, meaning, lines, facts), never the level's
-// constellation (that made every board read "Orion, the Hunter" on level 1). Special boards show their own name and line.
-const BOARD_LORE = {"abyss": "Far below the starlight, something ancient keeps its eyes open. You solved this one under its watch.", "blossom": "Petals drift, pearls catch the light, and every row falls into place like spring.", "signal": "A faint transmission from deep space, decoded one number at a time. Signal restored."};
-function boardSky() {
-  if (!G) return;
-  if (!G.lvl) G.lvl = { abbr: G.abbr, name: G.name, meaning: G.meaning, fact: G.fact };
-  const b = curBoard, L = G.lvl;
-  if (b.zodiac && SKY.C[b.abbr]) {
-    const c = SKY.C[b.abbr]; G.abbr = b.abbr; G.name = c.name; G.meaning = c.meaning;
-    G.fact = c.facts[(progress.done[G.level] || 0) % c.facts.length];
-  } else if (b.group === 'special') {
-    G.abbr = L.abbr; G.name = b.name; G.meaning = b.blurb.replace(/\.$/, ''); G.fact = BOARD_LORE[b.id] || b.blurb;
-  } else { G.abbr = L.abbr; G.name = L.name; G.meaning = L.meaning; G.fact = L.fact; }
-  if (layout.W) G.sky = projectConst(G.abbr, layout.stripSize, 0.1);
-}
-function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); ensureEnding(curBoard.id); if (layout.W) fxInit(); boardSky(); }
+// Nov 30 BOARDSKY (Adam, corrected spec): a paid board is a SKIN over the whole game.
+// SKINS = the BOARDS table above (art: img + boards/<id>.webp, colours: t, ending: endings.js + boards/end_<id>.webp).
+// The level data (ORDER/SKY: constellation, name, facts) stays separate and always follows the LEVEL, never the skin.
+const SKINS = BOARDS;
+function applyTheme(id) { curBoard = themeOf(id); Object.assign(P, BASE_P, curBoard.t); ensureBackdrop(curBoard.id, true); ensureEnding(curBoard.id); if (layout.W) fxInit(); }
 const SERIF = '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
 const SANS = '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -336,10 +325,9 @@ function newGame(level) {
     unitsDone: new Set(), started: Date.now(), elapsed: 0, lit: 0, popped: Array(81).fill(0), sky: null,
     secret: null, secretTaps: 0, nova: 0, split: 0, shower: showerToday()
   };
-  boardSky();
   store.set('sus.save', serialize());
 }
-function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + (Date.now() - g.started), fact: g.fact }; }
+function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + (Date.now() - g.started), fact: g.fact, board: curBoard.id }; }
 function resume(sv) {
   newGame(sv.level);
   G.grid = sv.grid; G.notes = sv.notes; G.wrong = sv.wrong; G.score = sv.score; G.combo = sv.combo; G.mistakes = sv.mistakes; G.hints = sv.hints;
@@ -486,6 +474,11 @@ function startWin() {
   for (let i = 0; i < 81; i++) { const [x, y] = cellCenter(i); winState.cells.push({ x, y, ang: Math.atan2(y - (layout.gy + layout.gs / 2), x - (layout.gx + layout.gs / 2)), r: Math.hypot(x - (layout.gx + layout.gs / 2), y - (layout.gy + layout.gs / 2)), d: Math.random() * 0.6 }); }
   if (window.Endings && Endings.has(curBoard.id)) { winState.ending = true; winState.phase = 'reveal'; if (REDUCED) winState.t = 6; SFX.ending(curBoard.id); } else SFX.hole();
   progress.done[G.level] = (progress.done[G.level] || 0) + 1;
+  // best solve time per difficulty (local only, no leaderboard)
+  progress.bestTime = progress.bestTime || {};
+  const tier = G.level === 89 ? 'Legend' : tierOf(G.level), prevT = progress.bestTime[tier];
+  winState.tier = tier; winState.prevTime = prevT; winState.newBestTime = !prevT || G.elapsed < prevT;
+  if (winState.newBestTime) progress.bestTime[tier] = G.elapsed;
   progress.best[G.level] = Math.max(progress.best[G.level] || 0, finalScore);
   if (G.level <= NLEVELS) progress.unlocked = Math.max(progress.unlocked, Math.min(NLEVELS, G.level + 1));
   store.set('sus.progress', progress); store.set('sus.save', null);
@@ -625,7 +618,6 @@ function secretPos() {
   return [layout.stripX + seg[sc.pt][0], layout.stripY + seg[sc.pt][1], sc];
 }
 function drawStrip(t) {
-  if (backdropImg()) return; // custom board art: the board's painting stays clean (no star strip over it)
   const sky = G.sky, ox = layout.stripX, oy = layout.stripY;
   drawConstellation(sky, ox, oy, G.lit / 27, 1, !REDUCED);
   const sp = secretPos();
@@ -691,7 +683,10 @@ function drawEnding(w, dt, t) {
   const E = endE, id = curBoard.id, { W, H, gx, gy, gs, cell } = layout;
   E.ctx = ctx; E.W = W; E.H = H; E.cx = gx + gs / 2; E.cy = gy + gs / 2; E.gx = gx; E.gy = gy; E.gs = gs; E.cell = cell; E.safeT = layout.safeT; E.safeB = layout.safeB;
   E.t = REDUCED ? ENDT + 1 : w.t; E.k = Math.min(1, E.t / ENDT); E.s = Math.min(1, Math.max(0, E.t - ENDT));
-  E.name = curBoard.name; E.glyph = curBoard.glyph || ''; E.css = P.accRGB ? rgba(P.accRGB, 1) : P.gold; E.serif = SERIF; E.mono = P.font || SANS;
+  // skin label shows during the skin animation only; it is gone before the level's facts settle
+  E.name = curBoard.name; E.glyph = curBoard.glyph || '';
+  E.lf = 1 - Math.min(1, Math.max(0, ((REDUCED ? ENDT + 1 : w.t) - 4.3) / 0.8)); // skin label fades out as the LEVEL's facts fade in
+  E.css = P.accRGB ? rgba(P.accRGB, 1) : P.gold; E.serif = SERIF; E.mono = P.font || SANS;
   if (curBoard.zodiac) {
     if (E.skyFor !== id || E.skyW !== W) { E.skyFor = id; E.skyW = W; const sz = Math.min(W * 0.92, gs * 1.18); E.sky = projectConst(curBoard.abbr, sz, 0.08); E.ox = (W - sz) / 2; E.oy = E.cy - sz / 2; }
   } else E.sky = null;
@@ -700,12 +695,23 @@ function drawEnding(w, dt, t) {
   const pic = endingImg();
   drawGrid(t);
   Endings.front(id, E);
+  // BOARDSKY: the LEVEL's constellation lights up first, then the skin's own animation and painting take over
+  if (!REDUCED && G) {
+    const lk = Math.min(1, E.t / 0.9), la = lk * (1 - Math.min(1, Math.max(0, (E.t - 2.6) / 1.0)));
+    if (la > 0.01) {
+      const sz = Math.min(W * 0.72, 300), ls = E.lvlSky && E.lvlFor === G.abbr + '|' + sz ? E.lvlSky : (E.lvlFor = G.abbr + '|' + sz, E.lvlSky = projectConst(G.abbr, sz, 0.08));
+      const lox = (W - sz) / 2, loy = layout.safeT + 60;
+      drawConstellation(ls, lox, loy, Math.min(1, E.t / 1.6), la, true);
+      ctx.globalAlpha = la * Math.min(1, Math.max(0, (E.t - 0.5) / 0.6)); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = P.ink; ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 8; ctx.font = `600 28px ${SERIF}`; ctx.fillText(G.name, W / 2, loy + sz + 22); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    }
+  }
   // the painting is the climax: it fades in over the drawn ending, then stays as the settled backdrop
   if (pic) { const pk = Math.min(1, Math.max(0, (E.t - 2.2) / 2.6)); if (pk > 0.001) { ctx.globalAlpha = pk * pk * (3 - 2 * pk); drawCover(pic, pic.naturalWidth, pic.naturalHeight, 0, 0, W, H); ctx.globalAlpha = 1; } }
   const veil = Math.min(1, Math.max(0, (E.t - 4.3) / 1.2)) * (pic ? 0.3 : 0.84);
   if (veil > 0.01) { ctx.globalAlpha = veil; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   if (pic) { // board name stays on top of the painting
-    const na = Math.min(1, Math.max(0, (E.t - 3.4) / 1.0)); ctx.globalAlpha = na; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    const na = Math.min(1, Math.max(0, (E.t - 3.0) / 0.8)) * E.lf; ctx.globalAlpha = na; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = E.css; ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 8; ctx.font = `700 24px ${SERIF}`;
     ctx.fillText(((E.glyph ? E.glyph + '  ' : '') + String(E.name).toUpperCase()).trim(), W / 2, layout.safeT + 40); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   }
@@ -774,15 +780,14 @@ function drawWin(dt, t) {
       ctx.fillStyle = P.bg; ctx.globalAlpha = (endingImg() ? 0.6 : 0.5) * k; roundRect(16, layout.safeT + 52, W - 32, scoreTop - layout.safeT - 62, 16); ctx.fill();
       ctx.globalAlpha = 0.58 * kb; roundRect(16, scoreTop, W - 32, by + 106 - scoreTop, 16); ctx.fill(); ctx.globalAlpha = 1;
     }
-    const noSky = curBoard.group === 'special';   // Nov 30 BOARDSKY: special boards have no constellation; never show the level's one
     const sky = projectConst(G.abbr, Math.min(W * 0.72, 300), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
-    if (!noSky) drawConstellation(sky, ox, oy, 1, k, !REDUCED);
+    drawConstellation(sky, ox, oy, 1, k, !REDUCED);   // always the LEVEL's constellation
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    let y = noSky ? oy + sky.size * 0.55 : oy + sky.size + 24;
+    let y = oy + sky.size + 24;
     ctx.fillStyle = P.ink; ctx.font = `600 30px ${SERIF}`; ctx.fillText(G.name, W / 2, y); y += 24;
     ctx.fillStyle = P.gold; ctx.font = `italic 16px ${SERIF}`; ctx.fillText(G.meaning, W / 2, y); y += 30;
     ctx.fillStyle = P.ink; ctx.font = `15px ${SERIF}`; y = wrapText(G.fact, W / 2, y, W - 56, 22); y += 10;
-    const hole = noSky ? null : HOLES[G.abbr];
+    const hole = HOLES[G.abbr];
     if (hole) {
       ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`;
       y = wrapText(`That was no ordinary collapse. ${hole[0]} is real, and it is here — ${hole[1]}.`, W / 2, y, W - 60, 20); y += 4;
@@ -793,6 +798,8 @@ function drawWin(dt, t) {
     ctx.fillText(`${fmt(G.score)} play  +  ${fmt(w.timeBonus)} speed${G.mistakes === 0 ? '  +  1,000 flawless' : ''}`, W / 2, y); y += 30;
     ctx.fillStyle = P.gold; ctx.font = `700 34px ${SANS}`; ctx.fillText(fmt(w.finalScore), W / 2, y); y += 18;
     ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(`best ${fmt(progress.best[G.level])}  ·  ${Math.floor(G.elapsed / 60000)}m ${Math.floor(G.elapsed / 1000) % 60}s`, W / 2, y);
+    { const bt = progress.bestTime && progress.bestTime[w.tier]; if (bt) { y += 16; ctx.fillStyle = w.newBestTime && w.prevTime ? P.gold : P.dim;
+      ctx.fillText(`${w.newBestTime && w.prevTime ? 'New best time' : 'Best ' + w.tier + ' time'}  ·  ${Math.floor(bt / 60000)}m ${Math.floor(bt / 1000) % 60}s`, W / 2, y); } }
     ctx.globalAlpha = 1;
     // buttons
     w.buttons = [];
