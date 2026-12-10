@@ -170,11 +170,88 @@ function grant(id) {
   if (!PRODUCTS[id] || owned[id]) return false;
   owned[id] = true; store.set('sus.owned', owned); return true;
 }
+// ---------------- one-time Google Play in-app review ----------------
+// Asked once, right after the player's 3rd solved board, only while the win screen is showing (never during play or in a shop screen).
+// Debug: set localStorage "sus.debugReview" to "1" (chrome://inspect on the debug APK) -> asks after the 1st solve, every time, and shows a small line on screen.
+const REVIEW = {
+  AFTER: 3, pending: false, note: '', noteT: 0,
+  debug() { try { return localStorage.getItem('sus.debugReview') === '1'; } catch (e) { return false; } },
+  due() { return this.debug() ? (progress.solves || 0) >= 1 : !progress.reviewAsked && (progress.solves || 0) >= this.AFTER; },
+  // called while the win screen buttons are showing; the delay lets the ending settle
+  maybe() {
+    if (this.pending || !this.due()) return;
+    this.pending = true;
+    setTimeout(async () => {
+      try {
+        if (view !== 'win') return; // player already moved on (shop, map, new board): do not interrupt
+        const C = window.Capacitor;
+        if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.registerPlugin) { if (this.debug()) { this.note = 'review: skipped (not the Android app)'; this.noteT = 0; } return; }
+        if (!this.debug()) { progress.reviewAsked = true; store.set('sus.progress', progress); }
+        await C.registerPlugin('InAppReview').requestReview();
+        if (this.debug()) { this.note = 'review: requested (Google decides if it shows)'; this.noteT = 0; }
+      } catch (e) { if (this.debug()) { this.note = 'review: error ' + (e && e.message || e); this.noteT = 0; } }
+      finally { this.pending = false; }
+    }, 1500);
+  }
+};
+// ---------------- Share the solved constellation as a PNG (Android share sheet) ----------------
+const SHARE = {
+  URL: 'https://play.google.com/store/apps/details?id=com.lucidmind.sudokustars', busy: false, note: '', noteT: 0,
+  say(m) { this.note = m; this.noteT = 0; },
+  // draws the card on its own canvas (1080x1350), never on the game canvas
+  render(abbr, name, meaning, tier, ms) {
+    const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+    const bg = g.createRadialGradient(W / 2, H * 0.38, 40, W / 2, H * 0.38, H * 0.8); bg.addColorStop(0, '#13264a'); bg.addColorStop(1, P.bg || '#070d19');
+    g.fillStyle = P.bg || '#070d19'; g.fillRect(0, 0, W, H); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    let seed = 12345; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < 220; i++) { g.fillStyle = `rgba(238,242,255,${0.15 + rnd() * 0.6})`; g.beginPath(); g.arc(rnd() * W, rnd() * H, 0.6 + rnd() * 1.8, 0, 6.28); g.fill(); }
+    const sky = projectConst(abbr, 720, 0.08), ox = (W - sky.size) / 2, oy = 190;
+    g.save(); g.translate(ox, oy);
+    for (const b of sky.bg || []) { const r = Math.max(0.6, (6.2 - b[2]) * 0.8); g.fillStyle = `rgba(238,242,255,${0.25 + (6.2 - b[2]) * 0.1})`; g.beginPath(); g.arc(b[0], b[1], r, 0, 6.28); g.fill(); }
+    g.lineCap = 'round'; g.strokeStyle = P.cyan; g.lineWidth = 4; g.shadowColor = P.cyan; g.shadowBlur = 24;
+    for (const e of sky.edges) { g.beginPath(); g.moveTo(e[0][0], e[0][1]); g.lineTo(e[1][0], e[1][1]); g.stroke(); }
+    g.shadowBlur = 0; g.fillStyle = P.ink;
+    for (const v of sky.verts) { g.beginPath(); g.arc(v[0], v[1], 7, 0, 6.28); g.fill(); }
+    g.restore();
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    g.fillStyle = P.gold; g.font = '600 34px Georgia, serif'; g.fillText('SUDOKU UNDER THE STARS', W / 2, 96);
+    g.fillStyle = P.ink; g.font = '600 84px Georgia, serif'; g.fillText(name, W / 2, oy + sky.size + 90);
+    g.fillStyle = P.gold; g.font = 'italic 40px Georgia, serif'; g.fillText(meaning || '', W / 2, oy + sky.size + 148);
+    const m = Math.floor(ms / 60000), sec = Math.floor(ms / 1000) % 60;
+    g.fillStyle = P.cyan; g.font = '700 64px sans-serif'; g.fillText(`Solved in ${m}m ${String(sec).padStart(2, '0')}s`, W / 2, oy + sky.size + 240);
+    g.fillStyle = 'rgba(238,242,255,0.7)'; g.font = '32px sans-serif'; g.fillText(`${tier} board`, W / 2, oy + sky.size + 286);
+    g.fillStyle = 'rgba(238,242,255,0.85)'; g.font = '30px sans-serif'; g.fillText('Play free on Google Play', W / 2, H - 78);
+    g.fillStyle = P.gold; g.font = '26px sans-serif'; g.fillText(this.URL.replace('https://', ''), W / 2, H - 36);
+    return c;
+  },
+  async go() {
+    if (this.busy || !winState) return; this.busy = true;
+    try {
+      const w = winState, text = `I solved ${G.name} in ${Math.floor(G.elapsed / 60000)}m ${Math.floor(G.elapsed / 1000) % 60}s on Sudoku Under the Stars. Play free: ${this.URL}`;
+      const c = this.render(G.abbr, G.name, G.meaning, w.tier || G.tier, G.elapsed);
+      const C = window.Capacitor, P_ = C && C.Plugins || {};
+      const plug = (n) => C.registerPlugin ? C.registerPlugin(n) : (C.Plugins && C.Plugins[n]); // the bare Android bridge has no registerPlugin
+      if (C && C.isNativePlatform && C.isNativePlatform() && plug('Share') && plug('Filesystem')) {
+        const FS = plug('Filesystem'), SH = plug('Share');
+        const data = c.toDataURL('image/png').split(',')[1];
+        const r = await FS.writeFile({ path: `share/constellation-${Date.now()}.png`, data, directory: 'CACHE', recursive: true });
+        await SH.share({ title: 'Sudoku Under the Stars', text, files: [r.uri], dialogTitle: 'Share your constellation' });
+      } else {
+        // browser fallback (testing / PWA): Web Share with a file, else download the PNG
+        const blob = await new Promise(res => c.toBlob(res, 'image/png')), f = new File([blob], 'constellation.png', { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], text });
+        else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'constellation.png'; a.click(); this.say('Image saved'); }
+      }
+    } catch (e) { if (!(e && /cancel|abort/i.test(String(e.message || e)))) this.say('Could not share'); }
+    finally { this.busy = false; }
+  }
+};
 const SHOP = {
   plugin: null, available: false, checked: false, busy: false, msg: '', msgT: 0,
   priceOf(id) { return (this.prices && this.prices[id]) || PRODUCTS[id].price; },
   say(m) { this.msg = m; this.msgT = 0; },
   async init() {
+    this.checked = false;
     try {
       const C = window.Capacitor;
       if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.registerPlugin) { this.checked = true; return; }
@@ -194,6 +271,7 @@ const SHOP = {
   },
   // Ask Google Play which items this account owns and remember them.
   async sync(loud) {
+    if (this.plugin && !this.available) { try { const r = await this.plugin.isBillingSupported(); this.available = !!(r && r.isBillingSupported); } catch (e) {} }
     if (!this.plugin || !this.available) { if (loud) this.say('The Play Store is not available right now. Try again later.'); return; }
     let found = [];
     try {
@@ -210,7 +288,7 @@ const SHOP = {
   },
   // Back in the foreground: quietly re-check Google Play (a pending purchase may have completed meanwhile).
   lastSync: 0,
-  resync() { if (this.busy || !this.plugin || !this.available || Date.now() - this.lastSync < 30000) return; this.lastSync = Date.now(); this.sync(false).catch(() => {}); },
+  resync() { if (this.plugin && !this.available && !this.busy && Date.now() - this.lastSync > 30000) { this.lastSync = Date.now(); this.init().catch(() => {}); return; } if (this.busy || !this.plugin || !this.available || Date.now() - this.lastSync < 30000) return; this.lastSync = Date.now(); this.sync(false).catch(() => {}); },
   async restore() {
     if (this.busy) return; this.busy = true;
     try { if (this.plugin && this.available) { try { await this.plugin.restorePurchases(); } catch (e) {} } await this.sync(true); }
@@ -218,9 +296,11 @@ const SHOP = {
   },
   async buy(id) {
     if (this.busy || has(id)) return;
-    if (!this.plugin || !this.available) { this.say('The Play Store is not available right now. Easy levels still work.'); return; }
+    if (!this.plugin) { this.say('Purchases only work in the Android app from Google Play.'); return; }
     this.busy = true;
     try {
+      // the first check at launch can fail on some phones (Play Store still waking up): look again, then try the purchase anyway
+      if (!this.available) { try { const r = await this.plugin.isBillingSupported(); this.available = !!(r && r.isBillingSupported); } catch (e) {} }
       const tx = await this.plugin.purchaseProduct({ productIdentifier: id, productType: 'inapp', quantity: 1 });
       if (!tx || tx.purchaseState === undefined || String(tx.purchaseState) === '1') { grant(id); this.say('Thank you! ' + PRODUCTS[id].short + ' is unlocked.'); SFX.unit(); }
       else this.say('Purchase is pending. It unlocks as soon as Google Play confirms it.');
@@ -229,6 +309,7 @@ const SHOP = {
       if (/ALREADY_OWNED/i.test(m)) { await this.sync(false); this.say(PRODUCTS[id].short + ' was already yours. Restored.'); }
       else if (/CANCEL/i.test(m)) this.say('');
       else if (/pending/i.test(m)) this.say('Purchase is pending. It unlocks as soon as Google Play confirms it.');
+      else if (!this.available) this.say('Google Play could not be reached. Check that the Play Store is signed in, then try again.');
       else this.say('The purchase did not go through. If you were charged, tap Restore purchases.');
     } finally { this.busy = false; }
   }
@@ -458,16 +539,16 @@ function land(a) {
   if (view !== 'play' || !G || G.puzzle[i] || (G.grid[i] === n && !G.wrong[i])) return; // late or duplicate arrival: ignore
   G.notes[i] = 0;
   if (n === G.solution[i]) {
-    G.grid[i] = n; G.wrong[i] = false; G.combo = Math.min(G.combo + 1, 8);
-    const pts = 100 * Math.min(G.combo, 5); addScore(pts);
+    G.grid[i] = n; G.wrong[i] = false; G.combo = hinted ? 0 : Math.min(G.combo + 1, 8);
+    const hinted = !!a.hint; const pts = hinted ? 0 : 100 * Math.min(G.combo, 5); if (pts) addScore(pts);
     G.popped[i] = 1; SFX.land();
     burst(a.x1, a.y1, P.cyan, 14);
-    anims.push({ kind: 'pts', x: a.x1, y: a.y1 - 10, text: '+' + pts, t: 0, dur: 0.8, color: P.plasma });
+    if (pts) anims.push({ kind: 'pts', x: a.x1, y: a.y1 - 10, text: '+' + pts, t: 0, dur: 0.8, color: P.plasma });
     // clear this digit from peer notes
     for (let k = 0; k < 81; k++) if (unitsOf(k).some(u => unitsOf(i).includes(u))) G.notes[k] &= ~(1 << n);
     let newUnits = 0;
     for (const u of unitsOf(i)) if (!G.unitsDone.has(u) && unitComplete(u)) { G.unitsDone.add(u); newUnits++; cascade(u, newUnits); }
-    if (newUnits) { addScore(500 * newUnits); SFX.unit(); G.lit = G.unitsDone.size; showToast(newUnits > 1 ? 'Double bumper' : ['Row', 'Column', 'Box'][ 'rcb'.indexOf(G.unitsDone.size ? [...G.unitsDone].pop()[0] : 'r')] + ' complete', P.gold); }
+    if (newUnits) { if (!hinted) addScore(500 * newUnits); SFX.unit(); G.lit = G.unitsDone.size; showToast(newUnits > 1 ? 'Double bumper' : ['Row', 'Column', 'Box'][ 'rcb'.indexOf(G.unitsDone.size ? [...G.unitsDone].pop()[0] : 'r')] + ' complete', P.gold); }
     if (G.grid.every((v, k) => v === G.solution[k])) { G.elapsed += Date.now() - G.started; startWin(); }
   } else {
     G.grid[i] = n; G.wrong[i] = true; G.combo = 0; G.mistakes++; addScore(-200);
@@ -509,6 +590,7 @@ function startWin() {
   for (let i = 0; i < 81; i++) { const [x, y] = cellCenter(i); winState.cells.push({ x, y, ang: Math.atan2(y - (layout.gy + layout.gs / 2), x - (layout.gx + layout.gs / 2)), r: Math.hypot(x - (layout.gx + layout.gs / 2), y - (layout.gy + layout.gs / 2)), d: Math.random() * 0.6 }); }
   if (window.Endings && Endings.has(curBoard.id)) { winState.ending = true; winState.phase = 'reveal'; if (REDUCED) winState.t = 6; SFX.ending(curBoard.id); } else SFX.hole();
   progress.done[G.level] = (progress.done[G.level] || 0) + 1;
+  progress.solves = (progress.solves || 0) + 1; // total solved boards, drives the one-time review prompt
   // best solve time per difficulty (local only, no leaderboard)
   progress.bestTime = progress.bestTime || {};
   const tier = G.level === 89 ? 'Legend' : tierOf(G.level), prevT = progress.bestTime[tier];
@@ -849,18 +931,22 @@ function drawWin(dt, t) {
     ctx.globalAlpha = 1;
     // buttons
     w.buttons = [];
+    REVIEW.maybe();
+    if (SHARE.note && SHARE.noteT < 3) { SHARE.noteT += dt; ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.textAlign = 'center'; ctx.fillText(SHARE.note, W / 2, by + 118); }
+    if (REVIEW.note && REVIEW.noteT < 6) { REVIEW.noteT += dt; ctx.fillStyle = P.dim; ctx.font = `11px ${SANS}`; ctx.textAlign = 'center'; ctx.fillText(REVIEW.note, W / 2, layout.H - layout.safeB - 6); }
     if (oneMode) {
       ctx.globalAlpha = kb; ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
       ctx.fillText('That was your one puzzle. Nice break.', W / 2, by - 16); ctx.globalAlpha = 1;
       button((W - bw) / 2, by, bw, 48, 'Done for now', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'donebreak' });
-      button((W - bw) / 2, by + 58, bw, 40, 'Star map', false, kb); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw, h: 40, act: 'map' });
+      button((W - bw) / 2, by + 58, bw / 2 - 5, 40, 'Share', false, kb); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw / 2 - 5, h: 40, act: 'share' });
+      button((W - bw) / 2 + bw / 2 + 5, by + 58, bw / 2 - 5, 40, 'Star map', false, kb); w.buttons.push({ x: (W - bw) / 2 + bw / 2 + 5, y: by + 58, w: bw / 2 - 5, h: 40, act: 'map' });
     }
     else if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
     else if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
     else if (G.level === NLEVELS && argoUnlocked() && !progress.done[89]) { button((W - bw) / 2, by, bw, 48, 'A ship is waiting', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'argo' }); }
     if (!oneMode) {
-    button((W - bw) / 2, by + 58, bw / 2 - 5, 40, 'Play again', false, kb); w.buttons.push({ x: (W - bw) / 2, y: by + 58, w: bw / 2 - 5, h: 40, act: 'again' });
-    button((W - bw) / 2 + bw / 2 + 5, by + 58, bw / 2 - 5, 40, 'Star map', false, kb); w.buttons.push({ x: (W - bw) / 2 + bw / 2 + 5, y: by + 58, w: bw / 2 - 5, h: 40, act: 'map' });
+    { const gw = (bw - 12) / 3, x0 = (W - bw) / 2;
+      [['Play again', 'again'], ['Share', 'share'], ['Star map', 'map']].forEach(([lb, ac], i) => { button(x0 + i * (gw + 6), by + 58, gw, 40, lb, false, kb); w.buttons.push({ x: x0 + i * (gw + 6), y: by + 58, w: gw, h: 40, act: ac }); }); }
     }
   }
 }
@@ -902,6 +988,7 @@ function drawTitle(t) {
   const hw = bw / 2 - 5;
   button((W - bw) / 2, by + 60, hw, 40, progress.sound ? 'Sound on' : 'Sound off', false); mapButtons.push({ x: (W - bw) / 2, y: by + 60, w: hw, h: 40, act: 'sound' });
   button((W - bw) / 2 + hw + 10, by + 60, hw, 40, 'Boards', false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by + 60, w: hw, h: 40, act: 'boards' });
+  ctx.textAlign = 'center'; ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`; ctx.fillText('Get the Large Print Sudoku book ↗', W / 2, by + 128); mapButtons.push({ x: (W - bw) / 2, y: by + 108, w: bw, h: 30, act: 'book' });
 }
 function drawMap(t) {
   const { W, H, safeT, safeB } = layout;
@@ -1397,6 +1484,8 @@ function act(b) {
   else if (b.act === 'continue') { const sv = loadSave(); if (sv) { resume(sv); view = 'play'; } }
   else if (b.act === 'map') { view = 'map'; }
   else if (b.act === 'title') { view = 'title'; }
+  else if (b.act === 'share') { SHARE.go(); }
+  else if (b.act === 'book') { window.location.href = 'https://www.amazon.com/dp/B0HJT7T3L9'; }
   else if (b.act === 'sound') { progress.sound = !progress.sound; store.set('sus.progress', progress); }
   else if (b.act === 'level') { newGame(b.level); view = 'play'; }
   else if (b.act === 'next') { newGame(G.level + 1); view = 'play'; }
@@ -1423,6 +1512,27 @@ window.addEventListener('keydown', e => {
   else if (e.key.startsWith('Arrow') && G.sel >= 0) { const r = G.sel / 9 | 0, c = G.sel % 9; const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key]; G.sel = Math.max(0, Math.min(8, r + d[0])) * 9 + Math.max(0, Math.min(8, c + d[1])); }
 });
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => { setTimeout(resize, 150); setTimeout(resize, 500); });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(resize, 100));
+// Android Back: step out of the screen (a puzzle is saved and goes to the home screen, like Pause) instead of closing the game.
+// Only on the home screen does a second Back press leave.
+function appBack() {
+  // returns true when the press was used inside the game; false = home screen (the next Back press leaves)
+  if (view === 'play') { save(); view = 'title'; }
+  else if (view === 'boards' || view === 'unlock') { if (view === 'unlock' && unlockFrom === 'boards') view = 'boards'; else view = shopBack === 'win' ? 'map' : (shopBack || 'title'); unlockFrom = ''; }
+  else if (view === 'map' || view === 'win') view = 'title';
+  else return false;
+  resize(); return true;
+}
+try {
+  history.pushState({ sus: 1 }, '');
+  window.addEventListener('popstate', () => {
+    if (appBack()) { history.pushState({ sus: 1 }, ''); return; }
+    // home screen: this press used up our extra history entry, so the next Back press leaves the app; put it back after a moment
+    showToast('Press Back again to leave', P.cyan);
+    setTimeout(() => { try { history.pushState({ sus: 1 }, ''); } catch (e) {} }, 2500);
+  });
+} catch (e) {}
 // The clock stops while the app is in the background and picks up again when it comes back.
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
