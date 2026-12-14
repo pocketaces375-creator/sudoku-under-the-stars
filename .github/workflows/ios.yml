@@ -15,18 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm' }
 
       - run: npm ci || npm install
       - run: npx cap sync ios
-      - run: cd ios/App && pod install
 
       # Unsigned build: proves it compiles. Produces no installable .ipa.
       - name: Build (unsigned)
         if: env.HAS_CERT != 'true'
         run: |
           cd ios/App
-          xcodebuild -workspace App.xcworkspace -scheme App \
+          xcodebuild -project App.xcodeproj -scheme App \
             -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
@@ -51,7 +50,7 @@ jobs:
         if: env.HAS_CERT == 'true'
         run: |
           cd ios/App
-          xcodebuild -workspace App.xcworkspace -scheme App \
+          xcodebuild -project App.xcodeproj -scheme App \
             -configuration Release -sdk iphoneos -archivePath build/App.xcarchive archive
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
