@@ -9,6 +9,9 @@ on:
 jobs:
   ios:
     runs-on: macos-14
+    env:
+      HAS_CERT: ${{ secrets.IOS_CERT_BASE64 != '' }}
+      HAS_ASC_KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,7 +23,7 @@ jobs:
 
       # Unsigned build: proves it compiles. Produces no installable .ipa.
       - name: Build (unsigned)
-        if: ${{ secrets.IOS_CERT_BASE64 == '' }}
+        if: env.HAS_CERT != 'true'
         run: |
           cd ios/App
           xcodebuild -workspace App.xcworkspace -scheme App \
@@ -29,7 +32,7 @@ jobs:
 
       # Signed build -> .ipa -> TestFlight. Needs the secrets in DISTRIBUTION.md.
       - name: Import signing assets
-        if: ${{ secrets.IOS_CERT_BASE64 != '' }}
+        if: env.HAS_CERT == 'true'
         env:
           CERT: ${{ secrets.IOS_CERT_BASE64 }}
           CERT_PW: ${{ secrets.IOS_CERT_PASSWORD }}
@@ -45,7 +48,7 @@ jobs:
           echo "$PROFILE" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
 
       - name: Archive and export
-        if: ${{ secrets.IOS_CERT_BASE64 != '' }}
+        if: env.HAS_CERT == 'true'
         run: |
           cd ios/App
           xcodebuild -workspace App.xcworkspace -scheme App \
@@ -63,7 +66,7 @@ jobs:
             -exportOptionsPlist ExportOptions.plist -exportPath build/ipa
 
       - name: Upload to TestFlight
-        if: ${{ secrets.APPSTORE_API_KEY_BASE64 != '' }}
+        if: env.HAS_ASC_KEY == 'true'
         env:
           KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
@@ -75,7 +78,7 @@ jobs:
             --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ secrets.IOS_CERT_BASE64 != '' }}
+        if: env.HAS_CERT == 'true'
         with:
           name: ios-ipa
           path: ios/App/build/ipa/*.ipa
