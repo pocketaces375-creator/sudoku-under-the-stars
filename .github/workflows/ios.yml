@@ -8,7 +8,7 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       HAS_CERT: ${{ secrets.IOS_CERT_BASE64 != '' }}
       HAS_ASC_KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 != '' }}
