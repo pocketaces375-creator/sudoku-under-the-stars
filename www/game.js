@@ -955,6 +955,7 @@ function drawWin(dt, t) {
 }
 function button(x, y, w, h, label, primary, alpha) {
   ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  if (!primary) { ctx.fillStyle = 'rgba(8,12,28,0.82)'; roundRect(x, y, w, h, 12); ctx.fill(); } // solid base: sky dots stay behind button words
   ctx.fillStyle = primary ? P.gold : 'rgba(238,242,255,0.07)'; roundRect(x, y, w, h, 12); ctx.fill();
   if (!primary) { ctx.strokeStyle = 'rgba(238,242,255,0.18)'; ctx.lineWidth = 1; roundRect(x, y, w, h, 12); ctx.stroke(); }
   ctx.fillStyle = primary ? P.bg : P.ink; let fs = primary ? 17 : 15; ctx.font = `600 ${fs}px ${SANS}`; while (fs > 11 && ctx.measureText(label).width > w - 20) { fs--; ctx.font = `600 ${fs}px ${SANS}`; } ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x + w / 2, y + h / 2 + 1); ctx.globalAlpha = 1;
@@ -969,22 +970,37 @@ function wrapText(text, x, y, maxW, lh) {
 // ---------------- title & map ----------------
 let titleSky = null, mapScroll = 0, mapButtons = [];
 function drawTitle(t) {
-  const { W, H } = layout;
-  if (!titleSky) titleSky = projectConst('Ori', Math.min(W * 0.7, 300), 0.1);
-  const ox = (W - titleSky.size) / 2, oy = H * 0.30;
+  const { W, H, safeB } = layout;
+  // v1.2.7: the words under the constellation are placed from the top of the buttons, so they can never slide under them
+  // (tall phones with a bottom bar cut off the meteor-shower line in 1.2.6). The constellation shrinks if room is short.
+  const bw = Math.min(320, W - 48), by = H - safeB - 150;
+  const sv = loadSave(), hasCont = !!(sv && levelOpen(sv.level));
+  const btnTop = hasCont ? by - 58 : by;
+  const sh = showerToday();
+  const titleBot = H * 0.14 + 96 + 18;              // bottom of "Under the Stars"
+  const lastY = btnTop - 22;                         // lowest text baseline: clear gap above the buttons
+  const maxY1 = sh ? lastY - 22 : lastY;             // first text line may sit no lower than this
+  let size = Math.min(W * 0.7, 300), oy = H * 0.30;
+  if (oy + size + 30 > maxY1) { oy = Math.max(titleBot, maxY1 - 30 - size); size = Math.max(60, maxY1 - 30 - oy); }
+  size = Math.round(size);
+  if (!titleSky || titleSky._sz !== size) { titleSky = projectConst('Ori', size, 0.1); titleSky._sz = size; }
+  const ox = (W - titleSky.size) / 2;
   if (!backdropImg()) drawConstellation(titleSky, ox, oy, (Math.sin(t * 0.6) + 1) / 2, 1, !REDUCED); // custom board art: show only the art
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('The Lucid Mind Collection', W / 2, H * 0.14);
   ctx.fillStyle = P.ink; ctx.font = `600 40px ${SERIF}`; ctx.fillText('Sudoku', W / 2, H * 0.14 + 52); ctx.fillText('Under the Stars', W / 2, H * 0.14 + 96);
-  const sh = showerToday();
   if (sh && !REDUCED) drawMeteors(t, sh);
-  if (breakDone) { ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.fillText('Puzzle done. Back to your day.', W / 2, oy + titleSky.size + 30); }
-  else { ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('88 constellations. One puzzle each.', W / 2, oy + titleSky.size + 30); }
-  if (sh) { ctx.fillStyle = P.gold; ctx.font = `italic 13px ${SERIF}`; ctx.fillText(`The ${sh.name} are falling tonight.`, W / 2, oy + titleSky.size + 52); }
-  const bw = Math.min(320, W - 48), by = H - layout.safeB - 150;
-  const sv = loadSave();
+  const y1 = Math.min(oy + titleSky.size + 30, maxY1), y2 = y1 + 22;
+  // soft dark band behind the words so sky dots and meteors never cross the letters
+  const tw = Math.min(W - 16, 340), bt = y1 - 20, bh = (sh ? y2 : y1) + 10 - bt;
+  const bg = ctx.createLinearGradient(W / 2 - tw / 2, 0, W / 2 + tw / 2, 0);
+  bg.addColorStop(0, 'rgba(6,10,24,0)'); bg.addColorStop(0.18, 'rgba(6,10,24,0.72)'); bg.addColorStop(0.82, 'rgba(6,10,24,0.72)'); bg.addColorStop(1, 'rgba(6,10,24,0)');
+  ctx.fillStyle = bg; roundRect(W / 2 - tw / 2, bt, tw, bh, 12); ctx.fill();
+  if (breakDone) { ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.fillText('Puzzle done. Back to your day.', W / 2, y1); }
+  else { ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('88 constellations. One puzzle each.', W / 2, y1); }
+  if (sh) { ctx.fillStyle = P.gold; ctx.font = `italic 13px ${SERIF}`; ctx.fillText(`The ${sh.name} are falling tonight.`, W / 2, y2); }
   mapButtons = [];
-  if (sv && levelOpen(sv.level)) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
+  if (hasCont) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
   const mw = Math.round(bw * 0.56), ow = bw - mw - 10;
   button((W - bw) / 2, by, mw, 50, progress.unlocked > 1 ? 'Star map' : 'Begin with Orion', !sv); mapButtons.push({ x: (W - bw) / 2, y: by, w: mw, h: 50, act: progress.unlocked > 1 ? 'map' : 'start' });
   button((W - bw) / 2 + mw + 10, by, ow, 50, 'One puzzle', false); mapButtons.push({ x: (W - bw) / 2 + mw + 10, y: by, w: ow, h: 50, act: 'one' });
