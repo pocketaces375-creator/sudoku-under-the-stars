@@ -13,7 +13,7 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    runs-on: xcode-27   # Apple ITMS-90725: iOS 27 SDK required from April 2027
     env:
       TEAM_ID: L4Y62K69QD
       HAS_ASC_KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 != '' }}
