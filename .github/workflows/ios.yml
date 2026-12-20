@@ -1,8 +1,14 @@
 name: Build iOS
 
-# iOS builds REQUIRE macOS. GitHub's macOS runners provide it, so no Mac hardware is needed.
+# Free GitHub macOS runner. Signing is automatic (Xcode cloud-managed certificate +
+# auto-created App Store profile) using an App Store Connect API key, so no .p12 or
+# provisioning profile is stored anywhere. Keys live only in encrypted repo secrets.
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: 'Upload to App Store Connect / TestFlight'
+        default: 'true'
   push:
     tags: ['v*']
 
@@ -10,7 +16,7 @@ jobs:
   ios:
     runs-on: macos-latest
     env:
-      HAS_CERT: ${{ secrets.IOS_CERT_BASE64 != '' }}
+      TEAM_ID: L4Y62K69QD
       HAS_ASC_KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -20,64 +26,66 @@ jobs:
       - run: npm ci || npm install
       - run: npx cap sync ios
 
-      # Unsigned build: proves it compiles. Produces no installable .ipa.
-      - name: Build (unsigned)
-        if: env.HAS_CERT != 'true'
+      - name: Build (unsigned, no key)
+        if: env.HAS_ASC_KEY != 'true'
         run: |
           cd ios/App
-          xcodebuild -project App.xcodeproj -scheme App \
-            -configuration Release -sdk iphoneos \
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
-      # Signed build -> .ipa -> TestFlight. Needs the secrets in DISTRIBUTION.md.
-      - name: Import signing assets
-        if: env.HAS_CERT == 'true'
+      - name: Write API key
+        if: env.HAS_ASC_KEY == 'true'
         env:
-          CERT: ${{ secrets.IOS_CERT_BASE64 }}
-          CERT_PW: ${{ secrets.IOS_CERT_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
         run: |
-          security create-keychain -p runner build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p runner build.keychain
-          echo "$CERT" | base64 -d > cert.p12
-          security import cert.p12 -k build.keychain -P "$CERT_PW" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "$PROFILE" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+          mkdir -p ~/private_keys
+          echo "$KEY" | base64 -d > ~/private_keys/AuthKey_$KEY_ID.p8
+          echo "KEY_PATH=$HOME/private_keys/AuthKey_$KEY_ID.p8" >> $GITHUB_ENV
 
-      - name: Archive and export
-        if: env.HAS_CERT == 'true'
+      - name: Archive (automatic signing)
+        if: env.HAS_ASC_KEY == 'true'
+        env:
+          KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
         run: |
           cd ios/App
-          xcodebuild -project App.xcodeproj -scheme App \
-            -configuration Release -sdk iphoneos -archivePath build/App.xcarchive archive
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/App.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID" \
+            DEVELOPMENT_TEAM=$TEAM_ID CODE_SIGN_STYLE=Automatic \
+            archive
+
+      - name: Export + upload to App Store Connect
+        if: env.HAS_ASC_KEY == 'true'
+        env:
+          KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          DEST: ${{ (github.event.inputs.upload || 'true') == 'true' && 'upload' || 'export' }}
+        run: |
+          cd ios/App
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
-            <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
+            <key>destination</key><string>$DEST</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
             <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
           xcodebuild -exportArchive -archivePath build/App.xcarchive \
-            -exportOptionsPlist ExportOptions.plist -exportPath build/ipa
-
-      - name: Upload to TestFlight
-        if: env.HAS_ASC_KEY == 'true'
-        env:
-          KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-          ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-          KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
-        run: |
-          mkdir -p ~/private_keys
-          echo "$KEY" | base64 -d > ~/private_keys/AuthKey_$KEY_ID.p8
-          xcrun altool --upload-app -f ios/App/build/ipa/App.ipa -t ios \
-            --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+            -exportOptionsPlist ExportOptions.plist -exportPath build/ipa \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          ls -la build/ipa || true
 
       - uses: actions/upload-artifact@v4
-        if: env.HAS_CERT == 'true'
+        if: env.HAS_ASC_KEY == 'true'
         with:
           name: ios-ipa
-          path: ios/App/build/ipa/*.ipa
+          path: ios/App/build/ipa/
+          retention-days: 14
