@@ -126,7 +126,9 @@ if (progress.bestTime !== undefined && !isObj(progress.bestTime)) delete progres
 if (typeof progress.sound !== 'boolean') progress.sound = true;
 if (progress.board !== undefined && typeof progress.board !== 'string') delete progress.board;
 
-// ---------------- shop: one-time purchases through Google Play ----------------
+// ---------------- shop: one-time purchases through Google Play (Android) or the App Store (iPhone/iPad) ----------------
+const IOS = (() => { try { const C = window.Capacitor; return !!(C && C.getPlatform && C.getPlatform() === 'ios'); } catch (e) { return false; } })();
+const STORE_NAME = IOS ? 'the App Store' : 'Google Play', STORE_CAP = IOS ? 'The App Store' : 'Google Play';
 // Easy (1-30) is free forever. Medium and Hard are one-time unlocks; Everything unlocks all.
 // Purchases are remembered on the device (works offline) and re-checked with Google Play when it is reachable.
 // If billing is unavailable nothing crashes: Easy stays playable and locked items say the store is unavailable.
@@ -188,7 +190,7 @@ const REVIEW = {
         if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.registerPlugin) { if (this.debug()) { this.note = 'review: skipped (not the Android app)'; this.noteT = 0; } return; }
         if (!this.debug()) { progress.reviewAsked = true; store.set('sus.progress', progress); }
         await C.registerPlugin('InAppReview').requestReview();
-        if (this.debug()) { this.note = 'review: requested (Google decides if it shows)'; this.noteT = 0; }
+        if (this.debug()) { this.note = 'review: requested (the store decides if it shows)'; this.noteT = 0; }
       } catch (e) { if (this.debug()) { this.note = 'review: error ' + (e && e.message || e); this.noteT = 0; } }
       finally { this.pending = false; }
     }, 1500);
@@ -196,7 +198,7 @@ const REVIEW = {
 };
 // ---------------- Share the solved constellation as a PNG (Android share sheet) ----------------
 const SHARE = {
-  URL: 'https://play.google.com/store/apps/details?id=com.lucidmind.sudokustars', busy: false, note: '', noteT: 0,
+  URL: IOS ? 'https://apps.apple.com/app/id6849747543' : 'https://play.google.com/store/apps/details?id=com.lucidmind.sudokustars', busy: false, note: '', noteT: 0,
   say(m) { this.note = m; this.noteT = 0; },
   // draws the card on its own canvas (1080x1350), never on the game canvas
   render(abbr, name, meaning, tier, ms) {
@@ -220,7 +222,7 @@ const SHARE = {
     const m = Math.floor(ms / 60000), sec = Math.floor(ms / 1000) % 60;
     g.fillStyle = P.cyan; g.font = '700 64px sans-serif'; g.fillText(`Solved in ${m}m ${String(sec).padStart(2, '0')}s`, W / 2, oy + sky.size + 240);
     g.fillStyle = 'rgba(238,242,255,0.7)'; g.font = '32px sans-serif'; g.fillText(`${tier} board`, W / 2, oy + sky.size + 286);
-    g.fillStyle = 'rgba(238,242,255,0.85)'; g.font = '30px sans-serif'; g.fillText('Play free on Google Play', W / 2, H - 78);
+    g.fillStyle = 'rgba(238,242,255,0.85)'; g.font = '30px sans-serif'; g.fillText(IOS ? 'Play free on the App Store' : 'Play free on Google Play', W / 2, H - 78);
     g.fillStyle = P.gold; g.font = '26px sans-serif'; g.fillText(this.URL.replace('https://', ''), W / 2, H - 36);
     return c;
   },
@@ -272,19 +274,20 @@ const SHOP = {
   // Ask Google Play which items this account owns and remember them.
   async sync(loud) {
     if (this.plugin && !this.available) { try { const r = await this.plugin.isBillingSupported(); this.available = !!(r && r.isBillingSupported); } catch (e) {} }
-    if (!this.plugin || !this.available) { if (loud) this.say('The Play Store is not available right now. Try again later.'); return; }
+    if (!this.plugin || !this.available) { if (loud) this.say((IOS ? 'The App Store' : 'The Play Store') + ' is not available right now. Try again later.'); return; }
     let found = [];
     try {
       const res = await this.plugin.getPurchases({ productType: 'inapp' });
       for (const tx of (res && res.purchases) || []) {
         const id = tx && tx.productIdentifier;
         if (!PRODUCTS[id]) continue;
-        if (tx.purchaseState !== undefined && String(tx.purchaseState) !== '1') continue; // pending or not paid
+        if (tx.purchaseState !== undefined && String(tx.purchaseState) !== '1') continue; // Android: pending or not paid (iOS sends no purchaseState: a returned transaction = paid)
+        if (tx.revocationDate) continue; // iOS: refunded
         if (grant(id) || loud) found.push(PRODUCTS[id].short);
-        if (tx.isAcknowledged === false && tx.purchaseToken) { try { await this.plugin.acknowledgePurchase({ purchaseToken: tx.purchaseToken }); } catch (e) {} }
+        if (!IOS && tx.isAcknowledged === false && tx.purchaseToken) { try { await this.plugin.acknowledgePurchase({ purchaseToken: tx.purchaseToken }); } catch (e) {} }
       }
-      if (loud) this.say(found.length ? 'Restored: ' + found.join(', ') + '.' : 'No purchases found for this Google account.');
-    } catch (e) { if (loud) this.say('Could not reach Google Play. Your saved purchases still work.'); }
+      if (loud) this.say(found.length ? 'Restored: ' + found.join(', ') + '.' : (IOS ? 'No purchases found for this Apple ID.' : 'No purchases found for this Google account.'));
+    } catch (e) { if (loud) this.say('Could not reach ' + STORE_NAME + '. Your saved purchases still work.'); }
   },
   // Back in the foreground: quietly re-check Google Play (a pending purchase may have completed meanwhile).
   lastSync: 0,
@@ -296,20 +299,20 @@ const SHOP = {
   },
   async buy(id) {
     if (this.busy || has(id)) return;
-    if (!this.plugin) { this.say('Purchases only work in the Android app from Google Play.'); return; }
+    if (!this.plugin) { this.say('Purchases only work in the app from Google Play or the App Store.'); return; }
     this.busy = true;
     try {
       // the first check at launch can fail on some phones (Play Store still waking up): look again, then try the purchase anyway
       if (!this.available) { try { const r = await this.plugin.isBillingSupported(); this.available = !!(r && r.isBillingSupported); } catch (e) {} }
       const tx = await this.plugin.purchaseProduct({ productIdentifier: id, productType: 'inapp', quantity: 1 });
       if (!tx || tx.purchaseState === undefined || String(tx.purchaseState) === '1') { grant(id); this.say('Thank you! ' + PRODUCTS[id].short + ' is unlocked.'); SFX.unit(); }
-      else this.say('Purchase is pending. It unlocks as soon as Google Play confirms it.');
+      else this.say('Purchase is pending. It unlocks as soon as ' + STORE_NAME + ' confirms it.');
     } catch (e) {
       const m = String((e && (e.code || e.message)) || e);
       if (/ALREADY_OWNED/i.test(m)) { await this.sync(false); this.say(PRODUCTS[id].short + ' was already yours. Restored.'); }
       else if (/CANCEL/i.test(m)) this.say('');
-      else if (/pending/i.test(m)) this.say('Purchase is pending. It unlocks as soon as Google Play confirms it.');
-      else if (!this.available) this.say('Google Play could not be reached. Check that the Play Store is signed in, then try again.');
+      else if (/pending/i.test(m)) this.say('Purchase is pending. It unlocks as soon as ' + STORE_NAME + ' confirms it.');
+      else if (!this.available) this.say(IOS ? 'The App Store could not be reached. Check that you are signed in with your Apple ID, then try again.' : 'Google Play could not be reached. Check that the Play Store is signed in, then try again.');
       else this.say('The purchase did not go through. If you were charged, tap Restore purchases.');
     } finally { this.busy = false; }
   }
@@ -1161,7 +1164,7 @@ function drawUnlock(t) {
     ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Aurora, Nebula and Observatory. Anything you already own stays yours.', W / 2, y, W - 24); y += 22;
   }
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; fitText('Easy levels 1 to 30 are free forever.', W / 2, y, W - 24); y += 20;
-  if (SHOP.checked && !SHOP.available) { ctx.fillStyle = P.gold; fitText('The Play Store is not available on this device right now.', W / 2, y, W - 24); }
+  if (SHOP.checked && !SHOP.available) { ctx.fillStyle = P.gold; fitText((IOS ? 'The App Store' : 'The Play Store') + ' is not available on this device right now.', W / 2, y, W - 24); }
   const bw = Math.min(360, W - 48), x0 = (W - bw) / 2; let by = H - safeB - 200;
   if (has(id)) {
     const lv = id === 'unlock_hard' ? 61 : 31;
