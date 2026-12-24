@@ -1,5 +1,11 @@
-const CACHE = 'sus-v11';
+const CACHE = 'sus-v12';
 const FILES = ['./', './index.html', './skydata.js', './engine.js', './endings.js', './game.js', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
-self.addEventListener('fetch', e => e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))));
+// Fresh files first, saved copy only when offline: an app update must never keep running the old game code.
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  const old = (await caches.keys()).filter(k => k !== CACHE);
+  await Promise.all(old.map(k => caches.delete(k)));
+  await self.clients.claim();
+  if (old.length) for (const c of await self.clients.matchAll({ type: 'window' })) { try { await c.navigate(c.url); } catch (err) {} }
+})()));
+self.addEventListener('fetch', e => { if (e.request.method === 'GET') e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); });

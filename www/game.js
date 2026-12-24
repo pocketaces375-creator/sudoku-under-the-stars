@@ -1,3 +1,4 @@
+function nativePlugin(n) { const C = window.Capacitor; if (!C) return null; return (C.Plugins && C.Plugins[n]) || (C.registerPlugin ? C.registerPlugin(n) : null); } // the bare native bridge has no registerPlugin
 (function () {
 'use strict';
 const S = window.Sudoku, SKY = window.SKY;
@@ -187,9 +188,9 @@ const REVIEW = {
       try {
         if (view !== 'win') return; // player already moved on (shop, map, new board): do not interrupt
         const C = window.Capacitor;
-        if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.registerPlugin) { if (this.debug()) { this.note = 'review: skipped (not the Android app)'; this.noteT = 0; } return; }
+        if (!C || !C.isNativePlatform || !C.isNativePlatform() || !nativePlugin('InAppReview')) { if (this.debug()) { this.note = 'review: skipped (not the Android app)'; this.noteT = 0; } return; }
         if (!this.debug()) { progress.reviewAsked = true; store.set('sus.progress', progress); }
-        await C.registerPlugin('InAppReview').requestReview();
+        await nativePlugin('InAppReview').requestReview();
         if (this.debug()) { this.note = 'review: requested (the store decides if it shows)'; this.noteT = 0; }
       } catch (e) { if (this.debug()) { this.note = 'review: error ' + (e && e.message || e); this.noteT = 0; } }
       finally { this.pending = false; }
@@ -256,8 +257,9 @@ const SHOP = {
     this.checked = false;
     try {
       const C = window.Capacitor;
-      if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.registerPlugin) { this.checked = true; return; }
-      this.plugin = C.registerPlugin('NativePurchases');
+      if (!C || !C.isNativePlatform || !C.isNativePlatform() ) { this.checked = true; return; }
+      this.plugin = nativePlugin('NativePurchases');
+      if (!this.plugin) { this.checked = true; return; }
       const r = await this.plugin.isBillingSupported();
       this.available = !!(r && r.isBillingSupported);
       if (this.available) {
