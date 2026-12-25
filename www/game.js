@@ -544,8 +544,9 @@ function land(a) {
   if (view !== 'play' || !G || G.puzzle[i] || (G.grid[i] === n && !G.wrong[i])) return; // late or duplicate arrival: ignore
   G.notes[i] = 0;
   if (n === G.solution[i]) {
+    const hinted = !!a.hint; // must come first: 1.2.6 to 1.2.8 read it one line too early and every right number crashed
     G.grid[i] = n; G.wrong[i] = false; G.combo = hinted ? 0 : Math.min(G.combo + 1, 8);
-    const hinted = !!a.hint; const pts = hinted ? 0 : 100 * Math.min(G.combo, 5); if (pts) addScore(pts);
+    const pts = hinted ? 0 : 100 * Math.min(G.combo, 5); if (pts) addScore(pts);
     G.popped[i] = 1; SFX.land();
     burst(a.x1, a.y1, P.cyan, 14);
     if (pts) anims.push({ kind: 'pts', x: a.x1, y: a.y1 - 10, text: '+' + pts, t: 0, dur: 0.8, color: P.plasma });
@@ -1440,6 +1441,7 @@ function drawBoardFxFront(dt, t) {
 
 // ---------------- main loop ----------------
 function frame(now) {
+  requestAnimationFrame(frame); // booked first, so one error can never freeze the whole game
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; const t = now / 1000;
   ctx.save();
   if (shake > 0) { ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= 0.86; if (shake < 0.3) shake = 0; }
@@ -1452,7 +1454,6 @@ function frame(now) {
   else if (view === 'play') { drawBoardFxBack(dt, t); drawHeader(); drawStrip(t); drawGrid(t); drawPad(); drawBoardFxFront(dt, t); drawAnims(dt); drawBack(); }
   else if (view === 'win') { drawWin(dt, t); drawAnims(dt); }
   ctx.restore();
-  requestAnimationFrame(frame);
 }
 function drawBack() { ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText('Pause', layout.W / 2, layout.pauseY); }
 
