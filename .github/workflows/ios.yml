@@ -8,12 +8,15 @@ on:
       upload:
         description: 'Upload to App Store Connect / TestFlight'
         default: 'true'
+      runner:
+        description: 'Mac type (macos-26 = fallback when no xcode-27 Mac is free; fine until April 2027)'
+        default: 'xcode-27'
   push:
     tags: ['v*']
 
 jobs:
   ios:
-    runs-on: xcode-27   # Apple ITMS-90725: iOS 27 SDK required from April 2027
+    runs-on: ${{ github.event.inputs.runner || 'xcode-27' }}   # Apple ITMS-90725: iOS 27 SDK required from April 2027
     env:
       TEAM_ID: L4Y62K69QD
       HAS_ASC_KEY: ${{ secrets.APPSTORE_API_KEY_BASE64 != '' }}
