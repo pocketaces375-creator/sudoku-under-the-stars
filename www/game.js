@@ -1202,8 +1202,13 @@ function drawShopMsg(dt) {
   SHOP.msgT += dt; if (SHOP.msgT > 6) { SHOP.msg = ''; return; }
   const { W, H, safeB } = layout;
   ctx.globalAlpha = Math.min(1, (6 - SHOP.msgT) / 0.5);
-  ctx.fillStyle = 'rgba(7,13,25,0.92)'; roundRect(16, H - safeB - 128, W - 32, 40, 10); ctx.fill();
-  ctx.fillStyle = P.ink; ctx.font = `13px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(SHOP.msg, W / 2, H - safeB - 108);
+  // long messages wrap onto more lines inside the box (1.2.9 ran them off both screen edges on normal phones)
+  ctx.font = `13px ${SANS}`; const lines = []; let cur = '';
+  for (const w of String(SHOP.msg).split(' ')) { const tt = cur ? cur + ' ' + w : w; if (cur && ctx.measureText(tt).width > W - 56) { lines.push(cur); cur = w; } else cur = tt; }
+  if (cur) lines.push(cur);
+  const bh = 23 + lines.length * 17, by = H - safeB - 88 - bh;
+  ctx.fillStyle = 'rgba(7,13,25,0.92)'; roundRect(16, by, W - 32, bh, 10); ctx.fill();
+  ctx.fillStyle = P.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; lines.forEach((l, k) => ctx.fillText(l, W / 2, by + 20 + k * 17));
   ctx.globalAlpha = 1;
 }
 const skyCache = {};
