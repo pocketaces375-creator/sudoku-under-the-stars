@@ -1182,7 +1182,7 @@ function drawUnlock(t) {
   } else if (id === 'bundle_zodiac') {
     ctx.fillStyle = P.gold; ctx.font = `30px "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe UI Symbol", "DejaVu Sans", ${SERIF}`;
     // short screens (landscape phones): one row of 12 signs, so the text above the buy button is not hidden behind it
-    if (H - safeB - 210 - y < 166) { y -= 16; const gw = Math.min(44, (W - 40) / 12); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 5.5 * gw + k * gw, y + 6)); y += 44; }
+    if (H - safeB - 210 - y < 166) { y -= 24; const gw = Math.min(44, (W - 40) / 12); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 5.5 * gw + k * gw, y + 6)); y += 40; }
     else { const gw = Math.min(46, (W - 40) / 6); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 2.5 * gw + (k % 6) * gw, y + 6 + (k / 6 | 0) * 46)); y += 100; }
     ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('All 12 zodiac boards, one price', W / 2, y, W - 24); y += 24;
     ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Each sign draws its real constellation behind the grid.', W / 2, y, W - 24); y += 22;
