@@ -2,6 +2,8 @@ package com.lucidmind.sudokuunderthestars;
 
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import java.io.File;
 
@@ -10,6 +12,23 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         dropOldGameCache();
         super.onCreate(savedInstanceState);
+        // Android Back goes to the game first (window.susBack in game.js: puzzle -> home, map -> home, boards -> where
+        // you came from). On the home screen Back leaves the app.
+        // Before 1.2.10 the app closed on any Back press, even mid-puzzle.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv == null) { leave(); return; }
+                wv.evaluateJavascript("(function(){try{return window.susBack?!!window.susBack():false}catch(e){return false}})()",
+                    r -> { if (!"true".equals(r)) leave(); });
+            }
+            private void leave() {
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
     }
 
     // After an app update, remove the web view's offline copy of the old game files so the new code runs on

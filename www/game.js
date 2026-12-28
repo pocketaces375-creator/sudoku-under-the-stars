@@ -1565,6 +1565,9 @@ function appBack() {
   else return false;
   resize(); return true;
 }
+// Android app: the native Back button asks here first (MainActivity). true = handled in the game (puzzle/map/boards -> back
+// one screen); false = on the home screen, so Back leaves the app like any Android app.
+window.susBack = () => appBack();
 try {
   history.pushState({ sus: 1 }, '');
   window.addEventListener('popstate', () => {
