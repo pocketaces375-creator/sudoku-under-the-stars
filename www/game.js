@@ -648,7 +648,8 @@ function drawHeader() {
   ctx.fillStyle = P.ink; ctx.font = `600 20px ${SERIF}`; ctx.textAlign = 'left';
   ctx.fillText(G.name, layout.pad + 2, safeT + 30);
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`;
-  ctx.fillText(`${G.meaning}  ·  ${G.level} of ${NLEVELS}  ·  ${G.tier}`, layout.pad + 2, safeT + 49);
+  { const sub = `${G.meaning}  ·  ${G.level} of ${NLEVELS}  ·  ${G.tier}`, room = W - layout.pad * 2 - 4 - 66; // keep clear of 'combo ×1' on the right (320-wide phones ran them together)
+    ctx.fillText(ctx.measureText(sub).width <= room ? sub : `${G.level} of ${NLEVELS}  ·  ${G.tier}`, layout.pad + 2, safeT + 49); }
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `700 24px ${SANS}`;
   ctx.fillText(fmt(G.score), W - layout.pad - 2, safeT + 32);
   ctx.fillStyle = G.combo > 1 ? P.cyan : P.dim; ctx.font = `12px ${SANS}`;
