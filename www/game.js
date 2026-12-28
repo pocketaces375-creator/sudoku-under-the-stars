@@ -680,6 +680,7 @@ function drawGrid(t) {
     const r = i / 9 | 0, c = i % 9, x = gx + c * cell + cell / 2, y = gy + r * cell + cell / 2;
     const v = g.grid[i];
     if (v) {
+      if (g.wrong[i] && !g.puzzle[i]) { ctx.fillStyle = 'rgba(255,70,100,0.22)'; ctx.fillRect(x - cell / 2 + 1, y - cell / 2 + 1, cell - 2, cell - 2); } // mistakes show on every board, also pink ones
       let sc = 1; if (g.popped[i] > 0) { g.popped[i] = Math.max(0, g.popped[i] - 0.05); sc = 1 + 0.35 * Math.sin(g.popped[i] * Math.PI); }
       ctx.save(); ctx.translate(x, y); ctx.scale(sc, sc);
       ctx.fillStyle = g.puzzle[i] ? P.given : g.wrong[i] ? P.tilt : P.entered;
@@ -916,9 +917,11 @@ function drawWin(dt, t) {
       fpx--; flh -= 2;
     }
     const sky = projectConst(G.abbr, Math.max(60, Math.min(W * 0.72, 300, avail - textH)), 0.08), ox = (W - sky.size) / 2, oy = layout.safeT + 60;
-    drawConstellation(sky, ox, oy, 1, k, !REDUCED);   // always the LEVEL's constellation
+    // landscape phones: no room for the picture as well as the facts and score, so leave it out (it pushed the best-score lines behind the Next button)
+    const showSky = !layout.wide || avail - textH >= 60;
+    if (showSky) drawConstellation(sky, ox, oy, 1, k, !REDUCED);   // always the LEVEL's constellation
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    let y = oy + sky.size + 24;
+    let y = showSky ? oy + sky.size + 24 : oy + 24;
     ctx.fillStyle = P.ink; ctx.font = `600 30px ${SERIF}`; ctx.fillText(G.name, W / 2, y); y += 24;
     ctx.fillStyle = P.gold; ctx.font = `italic 16px ${SERIF}`; ctx.fillText(G.meaning, W / 2, y); y += 30;
     ctx.fillStyle = P.ink; ctx.font = `${fpx}px ${SERIF}`; y = wrapText(G.fact, W / 2, y, W - 56, flh); y += 10;
@@ -988,7 +991,8 @@ function drawTitle(t) {
   size = Math.round(size);
   if (!titleSky || titleSky._sz !== size) { titleSky = projectConst('Ori', size, 0.1); titleSky._sz = size; }
   const ox = (W - titleSky.size) / 2;
-  if (!backdropImg()) drawConstellation(titleSky, ox, oy, (Math.sin(t * 0.6) + 1) / 2, 1, !REDUCED); // custom board art: show only the art
+  // landscape phones: too little room between the title and the buttons, so leave Orion out instead of squeezing it under the words
+  if (!backdropImg() && maxY1 - 30 - oy >= 60) drawConstellation(titleSky, ox, oy, (Math.sin(t * 0.6) + 1) / 2, 1, !REDUCED); // custom board art: show only the art
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('The Lucid Mind Collection', W / 2, H * 0.14);
   ctx.fillStyle = P.ink; ctx.font = `600 40px ${SERIF}`; ctx.fillText('Sudoku', W / 2, H * 0.14 + 52); ctx.fillText('Under the Stars', W / 2, H * 0.14 + 96);
@@ -1018,8 +1022,8 @@ function drawMap(t) {
   ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; ctx.fillText('Star map', 20, safeT + 40);
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; const done = Object.keys(progress.done).length; ctx.fillText(`${done} of ${NLEVELS} constellations solved`, 20, safeT + 60);
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.fillText('Back', W - 20, safeT + 40);
-  mapButtons = [{ x: W - 80, y: safeT + 16, w: 70, h: 36, act: 'title' }];
-  ctx.fillText('Boards', W - 20, safeT + 62); mapButtons.push({ x: W - 90, y: safeT + 46, w: 80, h: 26, act: 'boards' });
+  mapButtons = [{ x: W - 80, y: safeT + 14, w: 70, h: 37, act: 'title' }]; // Back and Boards tap zones touch but no longer overlap (were 6 px over each other)
+  ctx.fillText('Boards', W - 20, safeT + 62); mapButtons.push({ x: W - 90, y: safeT + 51, w: 80, h: 26, act: 'boards' });
   const cols = W < 420 ? 3 : 4, cw = (W - 40 - (cols - 1) * 10) / cols, ch = cw * 0.92, top = safeT + 84;
   const argoRow = argoUnlocked() ? ch * 0.9 + 16 : 0;
   const maxScroll = Math.max(0, Math.ceil(NLEVELS / cols) * (ch + 10) + argoRow + top - H + safeB + 20);
@@ -1170,17 +1174,23 @@ function drawUnlock(t) {
   let y = safeT + 120;
   if (id === 'unlock_medium' || id === 'unlock_hard') {
     const from = id === 'unlock_medium' ? 31 : 61, to = id === 'unlock_medium' ? 60 : NLEVELS;
-    const sk = mapSky(ORDER[from - 1], Math.min(W * 0.5, 180)); drawConstellation(sk, (W - sk.size) / 2, y - 20, 0.5, 1, !REDUCED); y += sk.size + 6;
+    // the picture only gets the room left above the buy button (landscape phones had it, and the text, behind the buttons)
+    const room = Math.min(W * 0.5, 180, H - safeB - 210 - y - 72 - (SHOP.checked && !SHOP.available ? 20 : 0));
+    if (room >= 60) { const sk = mapSky(ORDER[from - 1], room); drawConstellation(sk, (W - sk.size) / 2, y - 20, 0.5, 1, !REDUCED); y += sk.size + 6; } else y += 4;
     ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText(`${to - from + 1} more constellations, ${from} to ${to}`, W / 2, y, W - 24); y += 24;
     ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText(`${cluesOf(from)} down to ${cluesOf(to)} clues. Played in order, one after another.`, W / 2, y, W - 24); y += 22;
   } else if (id === 'bundle_zodiac') {
     ctx.fillStyle = P.gold; ctx.font = `30px "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe UI Symbol", "DejaVu Sans", ${SERIF}`;
-    const gw = Math.min(46, (W - 40) / 6); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 2.5 * gw + (k % 6) * gw, y + 6 + (k / 6 | 0) * 46)); y += 100;
+    // short screens (landscape phones): one row of 12 signs, so the text above the buy button is not hidden behind it
+    if (H - safeB - 210 - y < 166) { y -= 16; const gw = Math.min(44, (W - 40) / 12); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 5.5 * gw + k * gw, y + 6)); y += 44; }
+    else { const gw = Math.min(46, (W - 40) / 6); ZODIAC.forEach((z, k) => ctx.fillText(z[3] + VS, W / 2 - 2.5 * gw + (k % 6) * gw, y + 6 + (k / 6 | 0) * 46)); y += 100; }
     ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('All 12 zodiac boards, one price', W / 2, y, W - 24); y += 24;
     ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Each sign draws its real constellation behind the grid.', W / 2, y, W - 24); y += 22;
   } else {
     ctx.fillStyle = P.ink; ctx.font = `600 18px ${SERIF}`; fitText('Medium + Hard levels and the 3 original boards', W / 2, y, W - 24); y += 24;
-    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; fitText('Aurora, Nebula and Observatory. Anything you already own stays yours.', W / 2, y, W - 24); y += 22;
+    ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; const evDesc = 'Aurora, Nebula and Observatory. Anything you already own stays yours.';
+    // too long for one line on small phones: two readable lines instead of shrinking to tiny print
+    if (ctx.measureText(evDesc).width <= W - 24) { ctx.fillText(evDesc, W / 2, y); y += 22; } else { ctx.font = `13px ${SANS}`; y = wrapText(evDesc, W / 2, y, W - 32, 17) + 5; }
   }
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; fitText('Easy levels 1 to 30 are free forever.', W / 2, y, W - 24); y += 20;
   if (SHOP.checked && !SHOP.available) { ctx.fillStyle = P.gold; fitText((IOS ? 'The App Store' : 'The Play Store') + ' is not available on this device right now.', W / 2, y, W - 24); }
@@ -1206,7 +1216,10 @@ function drawShopMsg(dt) {
   ctx.font = `13px ${SANS}`; const lines = []; let cur = '';
   for (const w of String(SHOP.msg).split(' ')) { const tt = cur ? cur + ' ' + w : w; if (cur && ctx.measureText(tt).width > W - 56) { lines.push(cur); cur = w; } else cur = tt; }
   if (cur) lines.push(cur);
-  const bh = 23 + lines.length * 17, by = H - safeB - 88 - bh;
+  const bh = 23 + lines.length * 17;
+  // unlock screen: if the box would cover the buy button (or the 'Or everything' button), sit above the buy button instead
+  const orEv = view === 'unlock' && (unlockFor === 'unlock_medium' || unlockFor === 'unlock_hard') && !has(unlockFor) && !has('bundle_everything');
+  const by = view === 'unlock' && (orEv || H - safeB - 88 - bh < H - safeB - 144) ? H - safeB - 210 - bh : H - safeB - 88 - bh;
   ctx.fillStyle = 'rgba(7,13,25,0.92)'; roundRect(16, by, W - 32, bh, 10); ctx.fill();
   ctx.fillStyle = P.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; lines.forEach((l, k) => ctx.fillText(l, W / 2, by + 20 + k * 17));
   ctx.globalAlpha = 1;
