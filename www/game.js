@@ -1624,6 +1624,8 @@ const BUG = (() => {
   return { open: () => show(false), close, isOpen: () => !!box, mail, info };
 })();
 window.__bug = BUG;
+// test hook (emulator checks only): move between screens the same way the buttons do
+window.__sus = { get view() { return view; }, get G() { return G; }, act: (a) => act({ act: a }), resize: () => resize() };
 const HELP = (() => {
   const b = document.createElement('button'); b.id = 'helpbtn'; b.type = 'button';
   b.setAttribute('aria-label', 'Help and report a bug');
