@@ -1,5 +1,5 @@
-const CACHE = 'sus-v13';
-const FILES = ['./', './index.html', './skydata.js', './engine.js', './endings.js', './game.js', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE = 'sus-v14';
+const FILES = ['./', './index.html', './skydata.js', './engine.js', './grade.js', './gen-worker.js', './endings.js', './game.js', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 // Fresh files first, saved copy only when offline: an app update must never keep running the old game code.
 self.addEventListener('activate', e => e.waitUntil((async () => {

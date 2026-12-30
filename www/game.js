@@ -2,8 +2,10 @@ function nativePlugin(n) { const C = window.Capacitor; if (!C) return null; retu
 (function () {
 'use strict';
 const S = window.Sudoku, SKY = window.SKY;
+const DIFFS = ['Easy', 'Medium', 'Hard', 'Expert'];
 const $ = (s) => document.querySelector(s);
 const canvas = $('#c'), ctx = canvas.getContext('2d');
+const mono = () => performance.now(); // v1.3: puzzle clocks use a steady clock, so changing the phone's clock can never give a negative or huge time
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------------- palette ----------------
@@ -410,48 +412,98 @@ function onePuzzleLevel() {
 }
 let toast = null;
 
-function newGame(level) {
+// v1.3: one game object for every mode. mode = story (the 88 constellations) | free (Free play) | daily (Daily puzzle).
+function makeG(o) {
   anims = []; particles = []; toast = null; // nothing from the last puzzle may land on this one
+  G = Object.assign({
+    mode: 'story', diff: null, date: null, openedOn: null, level: 0,
+    notes: Array(81).fill(0), wrong: Array(81).fill(false),
+    sel: -1, notesMode: false, score: 0, combo: 0, mistakes: 0, hints: 0, pen: 0,
+    hist: [], redo: [], hinted: Array(81).fill(false), earned: Array(81).fill(false),
+    unitsDone: new Set(), started: mono(), elapsed: 0, lit: 0, popped: Array(81).fill(0), sky: null,
+    secret: null, secretTaps: 0, nova: 0, split: 0, shower: showerToday()
+  }, o);
+  G.puzzle = Array.from(o.puzzle); G.solution = Array.from(o.solution); G.grid = Array.from(o.puzzle);
+}
+function newGame(level) {
   const argo = level === 89;
   const abbr = argo ? 'ARGO' : ORDER[level - 1];
   const gen = S.generate(seedOf(level), argo ? 24 : cluesOf(level));
   const facts = argo ? ARGO.facts : SKY.C[abbr].facts;
   const fi = (progress.done[level] || 0) % facts.length;
-  G = {
-    level, abbr, tier: argo ? 'Legend' : tierOf(level), name: argo ? ARGO.name : SKY.C[abbr].name,
-    meaning: argo ? ARGO.meaning : SKY.C[abbr].meaning, fact: facts[fi],
-    puzzle: Array.from(gen.puzzle), solution: Array.from(gen.solution), grid: Array.from(gen.puzzle),
-    notes: Array.from({ length: 81 }, () => 0), wrong: Array(81).fill(false),
-    sel: -1, notesMode: false, score: 0, combo: 0, mistakes: 0, hints: 0,
-    unitsDone: new Set(), started: Date.now(), elapsed: 0, lit: 0, popped: Array(81).fill(0), sky: null,
-    secret: null, secretTaps: 0, nova: 0, split: 0, shower: showerToday()
-  };
-  store.set('sus.save', serialize());
+  makeG({ mode: 'story', level, abbr, tier: argo ? 'Legend' : tierOf(level), name: argo ? ARGO.name : SKY.C[abbr].name,
+    meaning: argo ? ARGO.meaning : SKY.C[abbr].meaning, fact: facts[fi], puzzle: gen.puzzle, solution: gen.solution });
+  writeSave(serialize());
 }
-function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + ((clockPausedAt || Date.now()) - g.started), fact: g.fact, board: curBoard.id }; }
+function constInfo(abbr, n) { const c = SKY.C[abbr]; return { abbr, name: c.name, meaning: c.meaning, fact: c.facts[(n || 0) % c.facts.length] }; }
+// Free play and the daily puzzle: p = { puzzle, solution, diff } from the puzzle maker (grade.js)
+function newCustom(mode, p, extra) {
+  makeG(Object.assign({ mode, tier: p.diff, diff: p.diff, puzzle: p.puzzle, solution: p.solution }, constInfo(extra.abbr, extra.factN), extra));
+  writeSave(serialize());
+}
+const bits = (a) => a.map(v => v ? '1' : '0').join('');
+const unbits = (s) => { const out = Array(81).fill(false); if (typeof s === 'string' && s.length === 81) for (let k = 0; k < 81; k++) out[k] = s[k] === '1'; return out; };
+function serialize() {
+  const g = G;
+  const sv = { mode: g.mode, level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, pen: g.pen,
+    unitsDone: [...g.unitsDone], elapsed: Math.max(0, g.elapsed + ((clockPausedAt || mono()) - g.started)), fact: g.fact, board: curBoard.id,
+    hist: g.hist, redo: g.redo, hinted: bits(g.hinted), earned: bits(g.earned) };
+  if (g.mode !== 'story') Object.assign(sv, { diff: g.diff, date: g.date, openedOn: g.openedOn, abbr: g.abbr, puzzle: g.puzzle, solution: g.solution });
+  return sv;
+}
+// Each mode has its own save, so a free or daily puzzle can never overwrite an unfinished story puzzle.
+const SAVE_KEYS = { story: 'sus.save', free: 'sus.save.free' };
+function dailySaves() { const a = store.get('sus.save.daily', {}); return isObj(a) ? a : {}; }
+function writeSave(sv) {
+  const put = (v) => {
+    try {
+      if (v.mode === 'daily') { const all = dailySaves(); all[v.date] = v; for (const k of Object.keys(all).sort().reverse().slice(14)) delete all[k]; localStorage.setItem('sus.save.daily', JSON.stringify(all)); }
+      else localStorage.setItem(SAVE_KEYS[v.mode], JSON.stringify(v));
+      return true;
+    } catch (e) { return false; }
+  };
+  if (!put(sv)) { sv.hist = sv.hist.slice(-150); sv.redo = sv.redo.slice(-50); put(sv); } // phone storage full: keep the newest undo steps
+}
+function clearSave(mode, date) { if (mode === 'daily') { const all = dailySaves(); delete all[date]; store.set('sus.save.daily', all); } else store.set(SAVE_KEYS[mode], null); }
 // A saved game is only used if it is complete and sane; anything else is ignored (the player just starts fresh).
-function loadSave() {
-  const sv = store.get('sus.save', null);
-  if (!isObj(sv) || !Number.isInteger(sv.level) || sv.level < 1 || sv.level > 89) return null;
+function validSave(sv, mode) {
+  if (!isObj(sv) || (sv.mode || 'story') !== mode) return null;
   const arr = (a) => Array.isArray(a) && a.length === 81;
   if (!arr(sv.grid) || !arr(sv.notes) || !arr(sv.wrong)) return null;
   if (!sv.grid.every(v => Number.isInteger(v) && v >= 0 && v <= 9) || !sv.notes.every(v => Number.isInteger(v) && v >= 0 && v < 1024)) return null;
+  if (mode === 'story') { if (!Number.isInteger(sv.level) || sv.level < 1 || sv.level > 89) return null; return sv; }
+  if (!arr(sv.puzzle) || !arr(sv.solution) || !sv.solution.every(v => Number.isInteger(v) && v >= 1 && v <= 9)) return null;
+  if (!sv.puzzle.every((v, k) => v === 0 || v === sv.solution[k]) || !DIFFS.includes(sv.diff) || !SKY.C[sv.abbr]) return null;
+  if (mode === 'daily' && !/^\d{4}-\d\d-\d\d$/.test(sv.date)) return null;
   return sv;
 }
+function loadSave() { return validSave(store.get('sus.save', null), 'story'); }
+function loadFreeSave() { return validSave(store.get('sus.save.free', null), 'free'); }
+function loadDailySave(date) { return validSave(dailySaves()[date], 'daily'); }
+const SNAP_OK = (h) => isObj(h) && /^[0-9]{81}$/.test(h.g) && /^[0-9a-v]{162}$/.test(h.n) && /^[01]{81}$/.test(h.e) && Number.isInteger(h.u) && typeof h.s === 'number' && typeof h.p === 'number';
+const cleanHist = (h) => Array.isArray(h) ? h.filter(SNAP_OK) : [];
 function resume(sv) {
-  newGame(sv.level);
+  if ((sv.mode || 'story') === 'story') newGame(sv.level);
+  else makeG(Object.assign({ mode: sv.mode, diff: sv.diff, tier: sv.diff, date: sv.mode === 'daily' ? sv.date : null, openedOn: typeof sv.openedOn === 'string' ? sv.openedOn : null,
+    puzzle: sv.puzzle, solution: sv.solution }, constInfo(sv.abbr, 0)));
   const num = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0);
   for (let k = 0; k < 81; k++) {
     if (G.puzzle[k]) continue; // given digits always come from the puzzle itself
     G.grid[k] = sv.grid[k]; G.notes[k] = G.grid[k] ? 0 : sv.notes[k]; G.wrong[k] = !!G.grid[k] && G.grid[k] !== G.solution[k];
   }
   G.score = num(sv.score); G.combo = Math.min(8, num(sv.combo)); G.mistakes = num(sv.mistakes); G.hints = num(sv.hints);
-  G.elapsed = num(sv.elapsed); G.started = Date.now(); clockPausedAt = 0; if (typeof sv.fact === 'string' && sv.fact) G.fact = sv.fact;
-  G.unitsDone = new Set(); for (let r = 0; r < 9; r++) for (const u of ['r' + r, 'c' + r, 'b' + r]) if (unitComplete(u)) G.unitsDone.add(u);
+  G.pen = typeof sv.pen === 'number' ? num(sv.pen) : G.mistakes * 200 + G.hints * 300; // saves from before 1.3 have no penalty total
+  G.hinted = unbits(sv.hinted).map((h, k) => h && !G.puzzle[k] && G.grid[k] === G.solution[k]);
+  G.earned = typeof sv.earned === 'string' ? unbits(sv.earned) : G.grid.map((v, k) => !G.puzzle[k] && !!v && v === G.solution[k]);
+  G.hist = cleanHist(sv.hist); G.redo = cleanHist(sv.redo);
+  G.elapsed = num(sv.elapsed); G.started = mono(); clockPausedAt = 0; if (typeof sv.fact === 'string' && sv.fact) G.fact = sv.fact;
+  G.unitsDone = new Set(Array.isArray(sv.unitsDone) ? sv.unitsDone.filter(u => /^[rcb][0-8]$/.test(u)) : []);
+  for (let r = 0; r < 9; r++) for (const u of ['r' + r, 'c' + r, 'b' + r]) if (unitComplete(u)) G.unitsDone.add(u);
   G.lit = G.unitsDone.size;
-  if (G.grid.every((v, k) => v === G.solution[k])) { const e = G.puzzle.findIndex(v => !v); if (e >= 0) G.grid[e] = 0; } // never resume into an already-finished board
+  if (G.grid.every((v, k) => v === G.solution[k])) { const e = G.puzzle.findIndex(v => !v); if (e >= 0) { G.grid[e] = 0; G.hinted[e] = false; } } // never resume into an already-finished board
+  writeSave(serialize());
 }
-function save() { if (G && view === 'play') store.set('sus.save', serialize()); }
+function save() { if (G && view === 'play') writeSave(serialize()); }
 
 // ---------------- layout ----------------
 function resize() {
@@ -481,8 +533,8 @@ function resize() {
     layout.stripX = (W - layout.stripSize) / 2; layout.stripY = header + (strip - layout.stripSize) / 2;
     layout.padR = pad9 / 2 - 3;
     layout.padPos = []; for (let n = 1; n <= 9; n++) layout.padPos.push([pad + (n - 1) * w9 + w9 / 2, padY + pad9 / 2 + 4]);
-    const ty = padY + padRow + 6 + 20, bw = (W - 2 * pad - 20) / 3;
-    layout.tools = [0, 1, 2].map(k => ({ x: pad + k * (bw + 10), y: ty - 18, w: bw, h: 38 }));
+    const ty = padY + padRow + 6 + 20, bw = (W - 2 * pad - 4 * 7) / 5;
+    layout.tools = [0, 1, 2, 3, 4].map(k => ({ x: pad + k * (bw + 7), y: ty - 18, w: bw, h: 40 }));
     layout.scratch = { x: pad, y: gy + gs + 6, w: W - 2 * pad, h: 0 };
     layout.pauseY = H - safeB - 8;
   } else {
@@ -502,8 +554,8 @@ function resize() {
     layout.padR = cellS / 2 - 6;
     layout.padPos = [];
     for (let n = 1; n <= 9; n++) { const r = (n - 1) / 3 | 0, c = (n - 1) % 3; layout.padPos.push([kx + c * cellS + cellS / 2, py0 + r * cellS + cellS / 2]); }
-    const ty = py0 + keySide + 10, bw = (rw - 20) / 3;
-    layout.tools = [0, 1, 2].map(k => ({ x: rx + k * (bw + 10), y: Math.min(ty, H - safeB - 52), w: bw, h: 38 }));
+    const ty = py0 + keySide + 10, bw = (rw - 4 * 7) / 5;
+    layout.tools = [0, 1, 2, 3, 4].map(k => ({ x: rx + k * (bw + 7), y: Math.min(ty, H - safeB - 62), w: bw, h: 40 }));
     layout.pauseY = H - safeB - 8;
   }
   if (G) G.sky = projectConst(G.abbr, layout.stripSize, 0.1);
@@ -530,9 +582,9 @@ function showToast(text, color) { toast = { text, color: color || P.cyan, t: 0 }
 
 // ---------------- actions ----------------
 function place(n) {
-  if (G.sel < 0 || G.puzzle[G.sel]) return;
+  if (G.sel < 0 || G.puzzle[G.sel] || G.hinted[G.sel]) return; // a hinted digit stays put (it cannot be erased and typed back for points)
   const i = G.sel;
-  if (G.notesMode) { G.notes[i] ^= (1 << n); if (G.grid[i]) G.grid[i] = 0; SFX.note(); save(); return; }
+  if (G.notesMode) { pushHist(); G.notes[i] ^= (1 << n); if (G.grid[i]) { G.grid[i] = 0; G.wrong[i] = false; } SFX.note(); save(); return; }
   if (G.grid[i] === n && !G.wrong[i]) return;
   if (anims.some(a => a.kind === 'orb' && a.i === i)) return; // one digit in flight per cell: no double scoring from fast taps
   SFX.launch();
@@ -542,11 +594,13 @@ function place(n) {
 function land(a) {
   const i = a.i, n = a.n;
   if (view !== 'play' || !G || G.puzzle[i] || (G.grid[i] === n && !G.wrong[i])) return; // late or duplicate arrival: ignore
+  if (a.hint) G.redo = []; else pushHist(); // every placed digit can be undone; a hint cannot (it would hand out a free answer)
   G.notes[i] = 0;
   if (n === G.solution[i]) {
     const hinted = !!a.hint; // must come first: 1.2.6 to 1.2.8 read it one line too early and every right number crashed
     G.grid[i] = n; G.wrong[i] = false; G.combo = hinted ? 0 : Math.min(G.combo + 1, 8);
-    const pts = hinted ? 0 : 100 * Math.min(G.combo, 5); if (pts) addScore(pts);
+    const pts = hinted || G.earned[i] ? 0 : 100 * Math.min(G.combo, 5); if (pts) addScore(pts); // a cell pays out once: erasing and retyping a right digit earns nothing more
+    G.earned[i] = true; if (hinted) G.hinted[i] = true;
     G.popped[i] = 1; SFX.land();
     burst(a.x1, a.y1, P.cyan, 14);
     if (pts) anims.push({ kind: 'pts', x: a.x1, y: a.y1 - 10, text: '+' + pts, t: 0, dur: 0.8, color: P.plasma });
@@ -555,9 +609,9 @@ function land(a) {
     let newUnits = 0;
     for (const u of unitsOf(i)) if (!G.unitsDone.has(u) && unitComplete(u)) { G.unitsDone.add(u); newUnits++; cascade(u, newUnits); }
     if (newUnits) { if (!hinted) addScore(500 * newUnits); SFX.unit(); G.lit = G.unitsDone.size; showToast(newUnits > 1 ? 'Double bumper' : ['Row', 'Column', 'Box'][ 'rcb'.indexOf(G.unitsDone.size ? [...G.unitsDone].pop()[0] : 'r')] + ' complete', P.gold); }
-    if (G.grid.every((v, k) => v === G.solution[k])) { G.elapsed += Date.now() - G.started; startWin(); }
+    if (G.grid.every((v, k) => v === G.solution[k])) { G.elapsed += mono() - G.started; startWin(); }
   } else {
-    G.grid[i] = n; G.wrong[i] = true; G.combo = 0; G.mistakes++; addScore(-200);
+    G.grid[i] = n; G.wrong[i] = true; G.combo = 0; G.mistakes++; G.pen += 200; addScore(-200); if (G.hist.length) G.hist[G.hist.length - 1].m = 1;
     SFX.tilt(); shake = REDUCED ? 0 : 10; burst(a.x1, a.y1, P.tilt, 10);
     anims.push({ kind: 'pts', x: a.x1, y: a.y1 - 10, text: '-200', t: 0, dur: 0.8, color: P.tilt });
     showToast('Tilt', P.tilt);
@@ -568,18 +622,52 @@ function cascade(u, k) {
   unitCells(u).forEach((c, j) => anims.push({ kind: 'flash', i: c, t: -j * 0.035 - (k - 1) * 0.2, dur: 0.45 }));
 }
 function erase() {
-  const i = G.sel; if (i < 0 || G.puzzle[i]) return;
+  const i = G.sel; if (i < 0 || G.puzzle[i] || G.hinted[i]) return;
   if (!G.grid[i] && !G.notes[i]) return;
-  G.grid[i] = 0; G.wrong[i] = false; G.notes[i] = 0; SFX.erase(); save();
+  pushHist(); G.grid[i] = 0; G.wrong[i] = false; G.notes[i] = 0; SFX.erase(); save();
 }
 function hint() {
   if (anims.some(a => a.kind === 'orb')) return; // one at a time: spamming Hint must not charge for hints that never land
   const empties = []; for (let i = 0; i < 81; i++) if (!G.grid[i] || G.wrong[i]) empties.push(i);
   if (!empties.length) return;
   const i = G.sel >= 0 && (!G.grid[G.sel] || G.wrong[G.sel]) && !G.puzzle[G.sel] ? G.sel : empties[Math.floor(Math.random() * empties.length)];
-  G.sel = i; G.hints++; addScore(-300); G.combo = 0; SFX.hint();
+  G.sel = i; G.hints++; G.pen += 300; addScore(-300); G.combo = 0; SFX.hint();
   const [x1, y1] = cellCenter(i);
-  anims.push({ kind: 'orb', n: G.solution[i], i, x0: layout.W / 2, y0: layout.header + layout.strip / 2, x1, y1, t: 0, dur: REDUCED ? 0.01 : 0.5, hint: true });
+  anims.push({ kind: 'orb', n: G.solution[i], i, x0: layout.W / 2, y0: layout.stripY + layout.stripSize / 2, x1, y1, t: 0, dur: REDUCED ? 0.01 : 0.5, hint: true });
+}
+// ---- v1.3 undo / redo: unlimited, kept in the save. Each step is a picture of the board before it.
+// Score rule (shown to the player): undo takes back the points a move earned; a mistake's -200 and a hint's -300 stay.
+const UNITS27 = []; for (let k = 0; k < 9; k++) UNITS27.push('r' + k); for (let k = 0; k < 9; k++) UNITS27.push('c' + k); for (let k = 0; k < 9; k++) UNITS27.push('b' + k);
+function snap() {
+  let n = ''; for (const v of G.notes) n += (v >> 5).toString(32) + (v & 31).toString(32);
+  let u = 0; UNITS27.forEach((x, b) => { if (G.unitsDone.has(x)) u |= 1 << b; });
+  return { g: G.grid.join(''), n, e: bits(G.earned), u, s: G.score, p: G.pen };
+}
+function pushHist() { G.hist.push(snap()); G.redo = []; }
+function restoreSnap(s) {
+  const bg = G.grid.slice(), bn = G.notes.slice();
+  for (let k = 0; k < 81; k++) { if (G.puzzle[k]) continue; G.grid[k] = +s.g[k]; G.notes[k] = parseInt(s.n.substr(2 * k, 2), 32) & 1022; G.earned[k] = s.e[k] === '1'; }
+  for (let k = 0; k < 81; k++) if (G.hinted[k]) { const v = G.solution[k]; G.grid[k] = v; G.notes[k] = 0; G.earned[k] = true; for (let q = 0; q < 81; q++) if (unitsOf(q).some(x => unitsOf(k).includes(x))) G.notes[q] &= ~(1 << v); }
+  for (let k = 0; k < 81; k++) { G.wrong[k] = !G.puzzle[k] && !!G.grid[k] && G.grid[k] !== G.solution[k]; if (G.grid[k]) G.notes[k] = 0; }
+  G.unitsDone = new Set(UNITS27.filter((x, b) => s.u & (1 << b))); for (const x of UNITS27) if (unitComplete(x)) G.unitsDone.add(x);
+  G.lit = G.unitsDone.size; G.combo = 0;
+  G.score = Math.max(0, s.s - (G.pen - s.p)); // penalties paid since that step stay paid
+  const ch = []; for (let k = 0; k < 81; k++) if (bg[k] !== G.grid[k] || bn[k] !== G.notes[k]) ch.push(k);
+  if (ch.length) { G.sel = ch.find(k => bg[k] !== G.grid[k]) ?? ch[0]; for (const k of ch) if (G.grid[k]) G.popped[k] = 1; }
+}
+function undo() {
+  if (!G || view !== 'play' || anims.some(a => a.kind === 'orb')) return;
+  if (!G.hist.length) { SFX.tap(); showToast('Nothing to undo', P.dim); return; }
+  const s = G.hist.pop(); G.redo.push(Object.assign(snap(), { m: s.m || 0 }));
+  restoreSnap(s); SFX.erase(); showToast(s.m ? 'Undone · the −200 stays' : 'Undone', s.m ? P.tilt : P.cyan); save();
+}
+function redo() {
+  if (!G || view !== 'play' || anims.some(a => a.kind === 'orb')) return;
+  if (!G.redo.length) { SFX.tap(); showToast('Nothing to redo', P.dim); return; }
+  const s = G.redo.pop(); G.hist.push(Object.assign(snap(), { m: s.m || 0 }));
+  restoreSnap(s); SFX.note(); showToast('Redone', P.cyan);
+  if (G.grid.every((v, k) => v === G.solution[k])) { G.elapsed += mono() - G.started; startWin(); return; }
+  save();
 }
 function burst(x, y, color, n) {
   if (REDUCED) return;
@@ -595,16 +683,34 @@ function startWin() {
   winState = { t: 0, phase: 'collapse', timeBonus, finalScore, cells: [], revealT: 0 };
   for (let i = 0; i < 81; i++) { const [x, y] = cellCenter(i); winState.cells.push({ x, y, ang: Math.atan2(y - (layout.gy + layout.gs / 2), x - (layout.gx + layout.gs / 2)), r: Math.hypot(x - (layout.gx + layout.gs / 2), y - (layout.gy + layout.gs / 2)), d: Math.random() * 0.6 }); }
   if (window.Endings && Endings.has(curBoard.id)) { winState.ending = true; winState.phase = 'reveal'; if (REDUCED) winState.t = 6; SFX.ending(curBoard.id); } else SFX.hole();
-  progress.done[G.level] = (progress.done[G.level] || 0) + 1;
+  statsInit();
   progress.solves = (progress.solves || 0) + 1; // total solved boards, drives the one-time review prompt
-  // best solve time per difficulty (local only, no leaderboard)
-  progress.bestTime = progress.bestTime || {};
-  const tier = G.level === 89 ? 'Legend' : tierOf(G.level), prevT = progress.bestTime[tier];
-  winState.tier = tier; winState.prevTime = prevT; winState.newBestTime = !prevT || G.elapsed < prevT;
-  if (winState.newBestTime) progress.bestTime[tier] = G.elapsed;
-  progress.best[G.level] = Math.max(progress.best[G.level] || 0, finalScore);
-  if (G.level <= NLEVELS) progress.unlocked = Math.max(progress.unlocked, Math.min(NLEVELS, G.level + 1));
-  store.set('sus.progress', progress); store.set('sus.save', null);
+  const ms = G.elapsed, flawless = G.mistakes === 0;
+  if (G.mode === 'story') {
+    progress.done[G.level] = (progress.done[G.level] || 0) + 1;
+    // best solve time per difficulty (local only, no leaderboard)
+    progress.bestTime = progress.bestTime || {};
+    const tier = G.level === 89 ? 'Legend' : tierOf(G.level), prevT = progress.bestTime[tier];
+    winState.tier = tier; winState.prevTime = prevT; winState.newBestTime = !prevT || ms < prevT;
+    if (winState.newBestTime) progress.bestTime[tier] = ms;
+    winState.bestT = progress.bestTime[tier];
+    progress.best[G.level] = Math.max(progress.best[G.level] || 0, finalScore);
+    if (G.level <= NLEVELS) progress.unlocked = Math.max(progress.unlocked, Math.min(NLEVELS, G.level + 1));
+    statsRecord('story.' + tier, ms, flawless);
+  } else {
+    const key = G.mode === 'free' ? 'free.' + G.diff : 'daily', r = progress.stats.rows[key], prevT = r && r.best;
+    winState.tier = G.diff; winState.prevTime = prevT; winState.newBestTime = !prevT || ms < prevT;
+    if (G.mode === 'daily') {
+      progress.daily = DAILY.recs(); const old = progress.daily[G.date];
+      progress.daily[G.date] = { t: old && old.t > 0 && old.t < ms ? old.t : ms, on: !!(old && old.on) || G.openedOn === G.date };
+      progress.dailyBest = Math.max(progress.dailyBest || 0, DAILY.streak());
+    }
+    statsRecord(key, ms, flawless);
+    winState.bestT = progress.stats.rows[key].best;
+  }
+  const fresh = achCheck();
+  if (fresh.length) setTimeout(() => { showToast(fresh.length > 1 ? `\u2605 ${fresh.length} new achievements` : '\u2605 Achievement: ' + fresh[0], P.gold); if (toast) toast.t = -2; }, REDUCED ? 300 : 3600);
+  store.set('sus.progress', progress); clearSave(G.mode, G.date);
 }
 
 // ---------------- drawing ----------------
@@ -648,8 +754,9 @@ function drawHeader() {
   ctx.fillStyle = P.ink; ctx.font = `600 20px ${SERIF}`; ctx.textAlign = 'left';
   ctx.fillText(G.name, layout.pad + 2 + HX, safeT + 30);
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`;
-  { const sub = `${G.meaning}  ·  ${G.level} of ${NLEVELS}  ·  ${G.tier}`, room = W - layout.pad * 2 - 4 - 66 - HX; // keep clear of 'combo ×1' on the right (320-wide phones ran them together)
-    ctx.fillText(ctx.measureText(sub).width <= room ? sub : `${G.level} of ${NLEVELS}  ·  ${G.tier}`, layout.pad + 2 + HX, safeT + 49); }
+  { const short = G.mode === 'free' ? `Free play  ·  ${G.diff}` : G.mode === 'daily' ? `Daily  ·  ${dateShort(G.date)}  ·  ${G.diff}` : `${G.level} of ${NLEVELS}  ·  ${G.tier}`;
+    const sub = G.mode === 'story' ? `${G.meaning}  ·  ${short}` : short, room = W - layout.pad * 2 - 4 - 66 - HX; // keep clear of 'combo ×1' on the right (320-wide phones ran them together)
+    ctx.fillText(ctx.measureText(sub).width <= room ? sub : short, layout.pad + 2 + HX, safeT + 49); }
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `700 24px ${SANS}`;
   ctx.fillText(fmt(G.score), W - layout.pad - 2, safeT + 32);
   ctx.fillStyle = G.combo > 1 ? P.cyan : P.dim; ctx.font = `12px ${SANS}`;
@@ -703,12 +810,16 @@ function drawPad() {
     ctx.strokeStyle = done ? 'rgba(238,242,255,0.12)' : P.accRGB ? rgba(P.accRGB, 0.55) : 'rgba(95,227,255,0.55)'; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.fillStyle = done ? P.dim : P.ink; ctx.font = `600 ${r * 0.92}px ${P.font || SANS}`; ctx.fillText(n, x, y + 1);
   }
-  const items = [[G.notesMode ? 'Notes on' : 'Notes', G.notesMode], ['Erase', false], ['Hint \u2212300', false]];
-  items.forEach(([label, on], k) => {
+  const items = [['Undo', '', false, G.hist.length > 0], ['Redo', '', false, G.redo.length > 0], ['Notes', G.notesMode ? 'on' : 'off', G.notesMode, true], ['Erase', '', false, true], ['Hint', '\u2212300', false, true]];
+  items.forEach(([label, sub, on, avail], k) => {
     const b = layout.tools[k];
+    ctx.globalAlpha = avail ? 1 : 0.42;
     ctx.fillStyle = on ? 'rgba(216,178,92,0.18)' : 'rgba(238,242,255,0.05)'; roundRect(b.x, b.y, b.w, b.h, 10); ctx.fill();
     ctx.strokeStyle = on ? P.gold : 'rgba(238,242,255,0.14)'; ctx.lineWidth = 1; roundRect(b.x, b.y, b.w, b.h, 10); ctx.stroke();
-    ctx.fillStyle = on ? P.gold : P.ink; ctx.font = `500 ${Math.min(15, b.w / 7)}px ${SANS}`; ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+    const fs = Math.max(11, Math.min(15, b.w / 4.4));
+    ctx.fillStyle = on ? P.gold : P.ink; ctx.font = `500 ${fs}px ${SANS}`; ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + (sub ? -6 : 1));
+    if (sub) { ctx.fillStyle = on ? P.gold : P.dim; ctx.font = `${Math.max(10, fs - 3)}px ${SANS}`; ctx.fillText(sub, b.x + b.w / 2, b.y + b.h / 2 + 10); }
+    ctx.globalAlpha = 1;
   });
 }
 function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
@@ -732,7 +843,7 @@ function drawAnims(dt) {
   anims = anims.filter(a => !a.done);
   for (const p of particles) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; const k = 1 - p.t / p.life; if (k > 0) { ctx.globalAlpha = k; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * k + 0.3, 0, 6.28); ctx.fill(); } }
   ctx.globalAlpha = 1; particles = particles.filter(p => p.t < p.life);
-  if (toast) { toast.t += dt; const k = Math.min(1, toast.t / 0.15), fade = toast.t > 1.1 ? Math.max(0, 1 - (toast.t - 1.1) / 0.3) : 1; ctx.globalAlpha = fade; ctx.fillStyle = toast.color; ctx.font = `700 ${18 + 6 * (1 - k)}px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(toast.text, layout.W / 2, layout.gy - 16); ctx.globalAlpha = 1; if (toast.t > 1.4) toast = null; }
+  if (toast) { toast.t += dt; const k = Math.max(0, Math.min(1, toast.t / 0.15)), fade = toast.t > 1.1 ? Math.max(0, 1 - (toast.t - 1.1) / 0.3) : 1; ctx.globalAlpha = fade; ctx.fillStyle = toast.color; let tpx = 18 + 6 * (1 - k); ctx.font = `700 ${tpx}px ${SERIF}`; while (tpx > 12 && ctx.measureText(toast.text).width > layout.W - 28) { tpx--; ctx.font = `700 ${tpx}px ${SERIF}`; } ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(toast.text, layout.W / 2, layout.gy - 16); ctx.globalAlpha = 1; if (toast.t > 1.4) toast = null; }
 }
 function secretPos() {
   const sc = SECRETS[G.abbr]; if (!sc) return null;
@@ -935,8 +1046,8 @@ function drawWin(dt, t) {
     ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`;
     ctx.fillText(`${fmt(G.score)} play  +  ${fmt(w.timeBonus)} speed${G.mistakes === 0 ? '  +  1,000 flawless' : ''}`, W / 2, y); y += 30;
     ctx.fillStyle = P.gold; ctx.font = `700 34px ${SANS}`; ctx.fillText(fmt(w.finalScore), W / 2, y); y += 18;
-    ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(`best ${fmt(progress.best[G.level])}  ·  ${Math.floor(G.elapsed / 60000)}m ${Math.floor(G.elapsed / 1000) % 60}s`, W / 2, y);
-    { const bt = progress.bestTime && progress.bestTime[w.tier]; if (bt) { y += 16; ctx.fillStyle = w.newBestTime && w.prevTime ? P.gold : P.dim;
+    ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText(`${G.mode === 'story' ? 'best ' + fmt(progress.best[G.level]) : G.mode === 'daily' ? 'Daily \u00b7 ' + dateShort(G.date) : 'Free play \u00b7 ' + G.diff}  ·  ${Math.floor(G.elapsed / 60000)}m ${Math.floor(G.elapsed / 1000) % 60}s`, W / 2, y);
+    { const bt = w.bestT; if (bt) { y += 16; ctx.fillStyle = w.newBestTime && w.prevTime ? P.gold : P.dim;
       ctx.fillText(`${w.newBestTime && w.prevTime ? 'New best time' : 'Best ' + w.tier + ' time'}  ·  ${Math.floor(bt / 60000)}m ${Math.floor(bt / 1000) % 60}s`, W / 2, y); } }
     ctx.globalAlpha = 1;
     // buttons
@@ -944,7 +1055,13 @@ function drawWin(dt, t) {
     REVIEW.maybe();
     if (SHARE.note && SHARE.noteT < 3) { SHARE.noteT += dt; ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.textAlign = 'center'; ctx.fillText(SHARE.note, W / 2, by + 118); }
     if (REVIEW.note && REVIEW.noteT < 6) { REVIEW.noteT += dt; ctx.fillStyle = P.dim; ctx.font = `11px ${SANS}`; ctx.textAlign = 'center'; ctx.fillText(REVIEW.note, W / 2, layout.H - layout.safeB - 6); }
-    if (oneMode) {
+    if (G.mode !== 'story') {
+      const free = G.mode === 'free';
+      button((W - bw) / 2, by, bw, 48, free ? `New ${G.diff} puzzle` : 'Daily calendar', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: free ? 'freenew' : 'dailyview' });
+      const gw = (bw - 12) / 3, x0 = (W - bw) / 2;
+      [['Share', 'share'], ['Stats', 'stats'], ['Home', 'title']].forEach(([lb, ac], i) => { button(x0 + i * (gw + 6), by + 58, gw, 40, lb, false, kb); w.buttons.push({ x: x0 + i * (gw + 6), y: by + 58, w: gw, h: 40, act: ac }); });
+    }
+    else if (oneMode) {
       ctx.globalAlpha = kb; ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
       ctx.fillText('That was your one puzzle. Nice break.', W / 2, by - 16); ctx.globalAlpha = 1;
       button((W - bw) / 2, by, bw, 48, 'Done for now', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'donebreak' });
@@ -954,7 +1071,7 @@ function drawWin(dt, t) {
     else if (G.level < NLEVELS && !levelOpen(G.level + 1)) { button((W - bw) / 2, by, bw, 48, `${tierOf(G.level + 1)} levels: see unlock`, true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'unlock', product: tierProduct(G.level + 1) }); }
     else if (G.level < NLEVELS) { button((W - bw) / 2, by, bw, 48, `Next: ${levelName(G.level + 1)}`, true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'next' }); }
     else if (G.level === NLEVELS && argoUnlocked() && !progress.done[89]) { button((W - bw) / 2, by, bw, 48, 'A ship is waiting', true, kb); w.buttons.push({ x: (W - bw) / 2, y: by, w: bw, h: 48, act: 'argo' }); }
-    if (!oneMode) {
+    if (!oneMode && G.mode === 'story') {
     { const gw = (bw - 12) / 3, x0 = (W - bw) / 2;
       [['Play again', 'again'], ['Share', 'share'], ['Star map', 'map']].forEach(([lb, ac], i) => { button(x0 + i * (gw + 6), by + 58, gw, 40, lb, false, kb); w.buttons.push({ x: x0 + i * (gw + 6), y: by + 58, w: gw, h: 40, act: ac }); }); }
     }
@@ -979,15 +1096,16 @@ let titleSky = null, mapScroll = 0, mapButtons = [];
 // v1.2.12: the small round "?" in the top-left corner of every screen (puzzle too) opens Report a bug. Left-side header text sits HX px to its right.
 const HX = 44;
 let clockPausedAt = 0;
-function clockPause() { if (!clockPausedAt && typeof G !== 'undefined' && G && view === 'play') clockPausedAt = Date.now(); }
-function clockResume() { if (clockPausedAt) { if (G) G.started += Date.now() - clockPausedAt; clockPausedAt = 0; } }
+function clockPause() { if (!clockPausedAt && typeof G !== 'undefined' && G && view === 'play') clockPausedAt = mono(); }
+function clockResume() { if (clockPausedAt) { if (G) G.started += mono() - clockPausedAt; clockPausedAt = 0; } }
 function drawTitle(t) {
   const { W, H, safeB } = layout;
   // v1.2.7: the words under the constellation are placed from the top of the buttons, so they can never slide under them
   // (tall phones with a bottom bar cut off the meteor-shower line in 1.2.6). The constellation shrinks if room is short.
-  const bw = Math.min(320, W - 48), by = H - safeB - 172; // v1.2.11: 22 px more room for the Report a bug line
+  const compact = H < 560; // landscape phones: Daily / Free play / Stats share one row with Sound and Boards
+  const bw = compact ? Math.min(560, W - 48) : Math.min(320, W - 48), by = H - safeB - (compact ? 172 : 226); // v1.3: one more row (Daily, Free play, Stats)
   const sv = loadSave(), hasCont = !!(sv && levelOpen(sv.level));
-  const btnTop = hasCont ? by - 58 : by;
+  const btnTop = hasCont && !compact ? by - 58 : by; // landscape: Continue shares the row with Star map / One puzzle
   const sh = showerToday();
   const titleBot = H * 0.14 + 96 + 18;              // bottom of "Under the Stars"
   const lastY = btnTop - 22;                         // lowest text baseline: clear gap above the buttons
@@ -1009,19 +1127,28 @@ function drawTitle(t) {
   const bg = ctx.createLinearGradient(W / 2 - tw / 2, 0, W / 2 + tw / 2, 0);
   bg.addColorStop(0, 'rgba(6,10,24,0)'); bg.addColorStop(0.18, 'rgba(6,10,24,0.72)'); bg.addColorStop(0.82, 'rgba(6,10,24,0.72)'); bg.addColorStop(1, 'rgba(6,10,24,0)');
   ctx.fillStyle = bg; roundRect(W / 2 - tw / 2, bt, tw, bh, 12); ctx.fill();
-  if (breakDone) { ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.fillText('Puzzle done. Back to your day.', W / 2, y1); }
+  if (y1 - 14 < titleBot - 8) { /* no room (very short screen): skip the line rather than overlap the title */ } else if (breakDone) { ctx.fillStyle = P.gold; ctx.font = `italic 15px ${SERIF}`; ctx.fillText('Puzzle done. Back to your day.', W / 2, y1); }
   else { ctx.fillStyle = P.dim; ctx.font = `14px ${SANS}`; ctx.fillText('88 constellations. One puzzle each.', W / 2, y1); }
   if (sh) { ctx.fillStyle = P.gold; ctx.font = `italic 13px ${SERIF}`; ctx.fillText(`The ${sh.name} are falling tonight.`, W / 2, y2); }
   mapButtons = [];
+  if (hasCont && compact) {
+    const cw = Math.round(bw * 0.44), mw2 = Math.round((bw - cw - 20) * 0.55), ow2 = bw - cw - mw2 - 20, x0 = (W - bw) / 2;
+    button(x0, by, cw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: x0, y: by, w: cw, h: 50, act: 'continue' });
+    button(x0 + cw + 10, by, mw2, 50, progress.unlocked > 1 ? 'Star map' : 'Begin', false); mapButtons.push({ x: x0 + cw + 10, y: by, w: mw2, h: 50, act: progress.unlocked > 1 ? 'map' : 'start' });
+    button(x0 + cw + mw2 + 20, by, ow2, 50, 'One puzzle', false); mapButtons.push({ x: x0 + cw + mw2 + 20, y: by, w: ow2, h: 50, act: 'one' });
+  } else {
   if (hasCont) { button((W - bw) / 2, by - 58, bw, 50, `Continue ${levelName(sv.level)}`, true); mapButtons.push({ x: (W - bw) / 2, y: by - 58, w: bw, h: 50, act: 'continue' }); }
   const mw = Math.round(bw * 0.56), ow = bw - mw - 10;
   button((W - bw) / 2, by, mw, 50, progress.unlocked > 1 ? 'Star map' : 'Begin with Orion', !sv); mapButtons.push({ x: (W - bw) / 2, y: by, w: mw, h: 50, act: progress.unlocked > 1 ? 'map' : 'start' });
   button((W - bw) / 2 + mw + 10, by, ow, 50, 'One puzzle', false); mapButtons.push({ x: (W - bw) / 2 + mw + 10, y: by, w: ow, h: 50, act: 'one' });
-  const hw = bw / 2 - 5;
-  button((W - bw) / 2, by + 60, hw, 40, progress.sound ? 'Sound on' : 'Sound off', false); mapButtons.push({ x: (W - bw) / 2, y: by + 60, w: hw, h: 40, act: 'sound' });
-  button((W - bw) / 2 + hw + 10, by + 60, hw, 40, 'Boards', false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by + 60, w: hw, h: 40, act: 'boards' });
-  ctx.textAlign = 'center'; ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`; ctx.fillText('Get the Large Print Sudoku book ↗', W / 2, by + 128); mapButtons.push({ x: (W - bw) / 2, y: by + 108, w: bw, h: 30, act: 'book' });
-  ctx.fillStyle = 'rgba(238,242,255,0.55)'; ctx.font = `13px ${SANS}`; ctx.fillText('Report a bug', W / 2, by + 156); mapButtons.push({ x: (W - 160) / 2, y: by + 140, w: 160, h: 26, act: 'bug' });
+  }
+  const row = (y, h, items) => { const n = items.length, gw = (bw - (n - 1) * 8) / n; items.forEach(([lb, ac], i) => { const x = (W - bw) / 2 + i * (gw + 8); button(x, y, gw, h, lb, false); mapButtons.push({ x, y, w: gw, h, act: ac }); }); };
+  const sound = [progress.sound ? 'Sound on' : 'Sound off', 'sound'], boards = ['Boards', 'boards'], daily = ['Daily', 'dailyview'], free = ['Free play', 'freeview'], stats = ['Stats', 'stats'];
+  let ly = by + 60;
+  if (compact) { row(ly, 40, [daily, free, stats, sound, boards]); ly += 48; }
+  else { row(ly, 44, [daily, free, stats]); ly += 54; row(ly, 40, [sound, boards]); ly += 48; }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`; ctx.fillText('Get the Large Print Sudoku book ↗', W / 2, ly + 20); mapButtons.push({ x: (W - Math.min(bw, 320)) / 2, y: ly, w: Math.min(bw, 320), h: 30, act: 'book' });
+  ctx.fillStyle = 'rgba(238,242,255,0.55)'; ctx.font = `13px ${SANS}`; ctx.fillText('Report a bug', W / 2, ly + 48); mapButtons.push({ x: (W - 160) / 2, y: ly + 32, w: 160, h: 26, act: 'bug' });
 }
 function drawMap(t) {
   const { W, H, safeT, safeB } = layout;
@@ -1475,6 +1602,9 @@ function frame(now) {
   else if (view === 'map') drawMap(t);
   else if (view === 'boards') drawBoards(t);
   else if (view === 'unlock') drawUnlock(t);
+  else if (view === 'free') drawFree(t);
+  else if (view === 'daily') drawDaily(t);
+  else if (view === 'stats') drawStats(t);
   if (SHOP.msg && (view === 'boards' || view === 'unlock' || view === 'map')) drawShopMsg(dt);
   else if (view === 'play') { drawBoardFxBack(dt, t); drawHeader(); drawStrip(t); drawGrid(t); drawPad(); drawBoardFxFront(dt, t); drawAnims(dt); drawBack(); }
   else if (view === 'win') { drawWin(dt, t); drawAnims(dt); }
@@ -1488,7 +1618,7 @@ function hit(x, y, b) { return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.
 function onTap(x, y) {
   audio();
   if (view === 'title') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
-  if (view === 'map' || view === 'boards' || view === 'unlock') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
+  if (view === 'map' || view === 'boards' || view === 'unlock' || view === 'free' || view === 'daily' || view === 'stats') { for (const b of mapButtons) if (hit(x, y, b)) return act(b); return; }
   if (view === 'win' && winState && winState.phase === 'reveal' && winState.buttons) { for (const b of winState.buttons) if (hit(x, y, b)) return act(b); if (winState.ending && winState.t < ENDT + 0.8) winState.t = ENDT + 0.8; return; }
   if (view !== 'play') return;
   const { gx, gy, gs, cell } = layout;
@@ -1513,14 +1643,14 @@ function onTap(x, y) {
   let bestN = -1, bestD = 1e9;
   for (let n = 1; n <= 9; n++) { const p = layout.padPos[n - 1], d = Math.hypot(x - p[0], y - p[1]); if (d < bestD) { bestD = d; bestN = n; } }
   if (bestD <= R) { place(bestN); return; }
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 5; k++) {
     const b = layout.tools[k];
-    if (x >= b.x && x <= b.x + b.w && y >= b.y - 4 && y <= b.y + b.h + 4) {
-      if (k === 0) { G.notesMode = !G.notesMode; SFX.tap(); } else if (k === 1) erase(); else hint();
+    if (x >= b.x - 3 && x <= b.x + b.w + 3 && y >= b.y - 4 && y <= b.y + b.h + 4) {
+      if (k === 0) undo(); else if (k === 1) redo(); else if (k === 2) { G.notesMode = !G.notesMode; SFX.tap(); } else if (k === 3) erase(); else hint();
       return;
     }
   }
-  if (y > layout.H - layout.safeB - 30) { save(); view = 'title'; return; }
+  if (y > layout.H - layout.safeB - 30) { save(); view = homeOf(); resize(); return; }
 }
 function act(b) {
   SFX.tap();
@@ -1530,7 +1660,16 @@ function act(b) {
   if (b.act === 'start') { newGame(1); view = 'play'; }
   else if (b.act === 'continue') { const sv = loadSave(); if (sv) { resume(sv); view = 'play'; } }
   else if (b.act === 'map') { view = 'map'; }
-  else if (b.act === 'title') { view = 'title'; }
+  else if (b.act === 'title') { FREE.cancel(); DAILY.cancel(); view = 'title'; }
+  else if (b.act === 'freeview') { view = 'free'; FREE.refill(); }
+  else if (b.act === 'freego') { FREE.start(b.diff); }
+  else if (b.act === 'freecont') { const sv = loadFreeSave(); if (sv) { oneMode = false; breakDone = false; resume(sv); view = 'play'; } }
+  else if (b.act === 'freenew') { const d = G.diff; view = 'free'; FREE.start(d); }
+  else if (b.act === 'dailyview') { view = 'daily'; calM = null; DAILY.prefetch(); }
+  else if (b.act === 'dailyday') { DAILY.start(b.date); }
+  else if (b.act === 'calprev') { calM--; }
+  else if (b.act === 'calnext') { calM++; }
+  else if (b.act === 'stats') { statsInit(); statsScroll = 0; view = 'stats'; }
   else if (b.act === 'share') { SHARE.go(); }
   else if (b.act === 'bug') { BUG.open(); }
   else if (b.act === 'book') { window.location.href = 'https://www.amazon.com/dp/B0HJT7T3L9'; }
@@ -1548,11 +1687,13 @@ function act(b) {
   resize();
 }
 canvas.addEventListener('pointerdown', e => { touchY0 = e.clientY; dragged = false; });
-canvas.addEventListener('pointermove', e => { if ((view === 'map' || view === 'boards') && e.buttons) { const dy = e.clientY - touchY0; if (Math.abs(dy) > 4) { dragged = true; if (view === 'boards') boardScroll -= dy; else mapScroll -= dy; touchY0 = e.clientY; } } });
+canvas.addEventListener('pointermove', e => { if ((view === 'map' || view === 'boards' || view === 'stats') && e.buttons) { const dy = e.clientY - touchY0; if (Math.abs(dy) > 4) { dragged = true; if (view === 'boards') boardScroll -= dy; else if (view === 'stats') statsScroll -= dy; else mapScroll -= dy; touchY0 = e.clientY; } } });
 canvas.addEventListener('pointerup', e => { if (!dragged) onTap(e.clientX, e.clientY); });
-canvas.addEventListener('wheel', e => { if (view === 'map') mapScroll += e.deltaY; else if (view === 'boards') boardScroll += e.deltaY; }, { passive: true });
+canvas.addEventListener('wheel', e => { if (view === 'stats') statsScroll += e.deltaY; else if (view === 'map') mapScroll += e.deltaY; else if (view === 'boards') boardScroll += e.deltaY; }, { passive: true });
 window.addEventListener('keydown', e => {
   if (view !== 'play') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { redo(); return; }
   if (e.key >= '1' && e.key <= '9') place(+e.key);
   else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') erase();
   else if (e.key.toLowerCase() === 'n') G.notesMode = !G.notesMode;
@@ -1566,7 +1707,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
 // Only on the home screen does a second Back press leave.
 // ---------------- report a bug (v1.2.11) ----------------
 // Opens the player's own email app with a pre-filled message. The app itself sends nothing, so "no data collected" stays true.
-const APP_VERSION = '1.2.12';
+const APP_VERSION = '1.3.0';
 const SUPPORT_EMAIL = 'facetofate@hotmail.com';
 const BUG = (() => {
   let box = null;
@@ -1625,7 +1766,7 @@ const BUG = (() => {
 })();
 window.__bug = BUG;
 // test hook (emulator checks only): move between screens the same way the buttons do
-window.__sus = { get view() { return view; }, get G() { return G; }, act: (a) => act({ act: a }), resize: () => resize() };
+window.__sus = { get view() { return view; }, get G() { return G; }, get layout() { return layout; }, get progress() { return progress; }, get FREE() { return FREE; }, get DAILY() { return DAILY; }, get GEN() { return GEN; }, todayKey: () => todayKey(), statsScroll: (v) => { statsScroll = v; }, act: (a) => act({ act: a }), resize: () => resize() };
 const HELP = (() => {
   const b = document.createElement('button'); b.id = 'helpbtn'; b.type = 'button';
   b.setAttribute('aria-label', 'Help and report a bug');
@@ -1639,10 +1780,287 @@ const HELP = (() => {
   let shown = true;
   return { sync() { const want = view !== 'win'; if (want !== shown) { shown = want; b.style.display = want ? 'flex' : 'none'; } } };
 })();
+// ================= v1.3: Free play, Daily puzzle + streak, Stats + achievements =================
+const pad2 = (n) => String(n).padStart(2, '0');
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function fmtT(ms) { if (!(ms > 0)) return '—'; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}m ${pad2(s % 60)}s`; }
+function todayKey() { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); } // the phone's own calendar day
+function dayNum(k) { const [y, m, d] = k.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); }        // DST-proof day count
+function keyOfDay(n) { const d = new Date(n * 86400000); return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()); }
+function dateLong(k) { const d = new Date(dayNum(k) * 86400000); return `${WDAYS[d.getUTCDay()]}, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; }
+function dateShort(k) { const d = new Date(dayNum(k) * 86400000); return `${MONTHS[d.getUTCMonth()].slice(0, 3)} ${d.getUTCDate()}`; }
+
+// ---- puzzle maker: a Web Worker, so the screen never freezes; if a phone cannot run one, the same maker runs one try per tick
+const GEN = (() => {
+  let w = null, dead = false, seq = 0; const wait = {};
+  function slow(seed, diff, cb) {
+    let k = 0;
+    (function step() {
+      let p = null; try { p = window.Grade.attempt((seed + k * 104729) >>> 0, diff); } catch (e) { return cb(null); }
+      if (p) { p.tries = k + 1; p.seed = seed; return cb(p); }
+      if (++k >= 600) return cb(null);
+      setTimeout(step, 0);
+    })();
+  }
+  function fail() {
+    dead = true; try { if (w) w.terminate(); } catch (e) {} w = null;
+    const jobs = Object.keys(wait).map(id => { const j = wait[id]; delete wait[id]; clearTimeout(j.to); return j; });
+    for (const j of jobs) slow(j.seed, j.diff, j.cb);
+  }
+  function make(seed, diff, cb) {
+    if (!dead && !w) {
+      try { w = new Worker('gen-worker.js'); w.onmessage = (e) => { const j = wait[e.data && e.data.id]; if (!j) return; delete wait[e.data.id]; clearTimeout(j.to); j.cb(e.data.p || null); }; w.onerror = fail; }
+      catch (e) { dead = true; w = null; }
+    }
+    if (dead || !w) return slow(seed >>> 0, diff, cb);
+    const id = ++seq; wait[id] = { seed: seed >>> 0, diff, cb, to: setTimeout(fail, 20000) }; w.postMessage({ id, seed: seed >>> 0, diff });
+  }
+  return { make, get mode() { return dead ? 'main' : w ? 'worker' : 'idle'; } };
+})();
+const puzOK = (p, d) => isObj(p) && Array.isArray(p.puzzle) && p.puzzle.length === 81 && Array.isArray(p.solution) && p.solution.length === 81 && p.diff === d && p.solution.every(v => v >= 1 && v <= 9);
+
+// ---- Free play: a fresh puzzle each time, difficulty judged by the solving steps it needs
+const FREE_DESC = { Easy: 'Every number can be found just by looking', Medium: 'Needs pairs and pointing numbers', Hard: 'Needs triples, X-Wings and XY-Wings', Expert: 'Needs Swordfish and longer chains' };
+const FREE = {
+  busy: null, tok: null, filling: false,
+  q() { const q = store.get('sus.freeq', {}); return isObj(q) ? q : {}; },
+  seed() { try { return crypto.getRandomValues(new Uint32Array(1))[0]; } catch (e) { return (Math.random() * 4294967296) >>> 0; } },
+  keep(p) { const q = this.q(); if (!puzOK(q[p.diff], p.diff)) { q[p.diff] = p; store.set('sus.freeq', q); } },
+  refill() { // one ready puzzle per difficulty, made quietly in the background so the next start is instant
+    if (this.filling) return;
+    const q = this.q(), d = DIFFS.find(x => !puzOK(q[x], x)); if (!d) return;
+    this.filling = true;
+    GEN.make(this.seed(), d, (p) => { this.filling = false; if (p) { this.keep(p); setTimeout(() => this.refill(), 400); } });
+  },
+  start(d) {
+    if (this.busy) return;
+    const q = this.q();
+    if (puzOK(q[d], d)) { const p = q[d]; delete q[d]; store.set('sus.freeq', q); this.begin(p); setTimeout(() => this.refill(), 1500); return; }
+    this.busy = d; const tok = this.tok = {};
+    GEN.make(this.seed(), d, (p) => {
+      if (this.tok !== tok) { if (p) this.keep(p); return; } // player went back: keep it for next time
+      this.busy = null; this.tok = null;
+      if (!p) { showToast('Could not make a puzzle. Please try again.', P.tilt); return; }
+      if (view === 'free') this.begin(p); else this.keep(p);
+      setTimeout(() => this.refill(), 1500);
+    });
+  },
+  cancel() { this.busy = null; this.tok = null; },
+  begin(p) { oneMode = false; breakDone = false; newCustom('free', p, { abbr: ORDER[(p.seed >>> 0) % NLEVELS], factN: (p.seed >>> 4) }); view = 'play'; resize(); }
+};
+
+// ---- Daily puzzle: same date = same puzzle on every phone, made on the phone (works offline)
+const LAUNCH_DAY = dayNum('2026-12-01');
+const DAILY_DIFF = ['Easy', 'Easy', 'Medium', 'Medium', 'Hard', 'Medium', 'Hard']; // Sunday .. Saturday
+let calM = null; // month on show: year * 12 + month index
+const DAILY = {
+  busy: null, tok: null,
+  diff(k) { return DAILY_DIFF[new Date(dayNum(k) * 86400000).getUTCDay()]; },
+  abbr(k) { return ORDER[((dayNum(k) % NLEVELS) + NLEVELS) % NLEVELS]; },
+  seed(k) { return (Math.imul(dayNum(k), 2654435761) ^ 0x51A75) >>> 0; },
+  cache() { const c = store.get('sus.dailyq', {}); return isObj(c) ? c : {}; },
+  keep(k, p) { const c = this.cache(); c[k] = p; for (const x of Object.keys(c).sort().reverse().slice(8)) delete c[x]; store.set('sus.dailyq', c); },
+  get(k, cb) { // cb(puzzle) — from the cache or freshly made
+    const c = this.cache()[k]; if (puzOK(c, this.diff(k))) return cb(c);
+    GEN.make(this.seed(k), this.diff(k), (p) => { if (p) this.keep(k, p); cb(p); });
+  },
+  prefetch() { const k = todayKey(); if (!puzOK(this.cache()[k], this.diff(k)) && !this.fetching) { this.fetching = true; this.get(k, () => { this.fetching = false; }); } },
+  start(k) {
+    if (this.busy) return;
+    const sv = loadDailySave(k); if (sv) { oneMode = false; breakDone = false; resume(sv); view = 'play'; resize(); return; }
+    this.busy = k; const tok = this.tok = {};
+    this.get(k, (p) => {
+      if (this.tok !== tok) return; this.busy = null; this.tok = null;
+      if (!p) { showToast('Could not make the puzzle. Please try again.', P.tilt); return; }
+      if (view === 'daily') this.begin(k, p);
+    });
+  },
+  cancel() { this.busy = null; this.tok = null; },
+  begin(k, p) { oneMode = false; breakDone = false; newCustom('daily', p, { abbr: this.abbr(k), date: k, factN: dayNum(k), openedOn: todayKey() }); view = 'play'; resize(); },
+  recs() { return isObj(progress.daily) ? progress.daily : {}; },
+  // a run counts days whose puzzle was opened on its own day and solved. Today not solved yet does not break it.
+  streak() { const d = this.recs(); let n = dayNum(todayKey()); if (!(d[keyOfDay(n)] && d[keyOfDay(n)].on)) n--; let c = 0; while (c < 4000 && d[keyOfDay(n)] && d[keyOfDay(n)].on) { c++; n--; } return c; }
+};
+
+// ---- Stats (local only, never sent anywhere) + achievements
+function statsInit() {
+  if (isObj(progress.stats) && progress.stats.v === 1 && isObj(progress.stats.rows)) return;
+  const rows = {}, bt = isObj(progress.bestTime) ? progress.bestTime : {}, cnt = { Easy: 0, Medium: 0, Hard: 0, Legend: 0 };
+  for (const l in progress.done) { const L = +l, n = Number(progress.done[l]) || 0; if (L === 89) cnt.Legend += n; else if (L >= 1 && L <= NLEVELS) cnt[tierOf(L)] += n; }
+  for (const t in cnt) rows['story.' + t] = { n: cnt[t], tn: 0, tt: 0, best: typeof bt[t] === 'number' && bt[t] > 0 ? bt[t] : 0 }; // imported from 1.2: solved counts + best times
+  progress.stats = { v: 1, rows, flawless: 0, since: todayKey() };
+  progress.ach = isObj(progress.ach) ? progress.ach : {};
+  for (const a of ACH) if (!progress.ach[a[0]] && a[3](statsSummary())) progress.ach[a[0]] = todayKey(); // already earned before 1.3: quietly given
+  store.set('sus.progress', progress);
+}
+function statsRecord(key, ms, flawless) {
+  const r = progress.stats.rows[key] || (progress.stats.rows[key] = { n: 0, tn: 0, tt: 0, best: 0 });
+  r.n++; r.tn++; r.tt += ms; if (!r.best || ms < r.best) r.best = ms;
+  if (flawless) progress.stats.flawless++;
+}
+function statsSummary() {
+  const rows = (progress.stats && progress.stats.rows) || {}; let total = 0, fastest = 0;
+  for (const k in rows) { total += rows[k].n || 0; if (rows[k].best > 0 && (!fastest || rows[k].best < fastest)) fastest = rows[k].best; }
+  let lit = 0; for (let l = 1; l <= NLEVELS; l++) if (progress.done[l]) lit++;
+  return { total, fastest, lit, flawless: (progress.stats && progress.stats.flawless) || 0, bestRun: progress.dailyBest || 0,
+    dailies: Object.keys(DAILY.recs()).length, expert: (rows['free.Expert'] || {}).n || 0, argo: !!progress.done[89] };
+}
+const ACH = [
+  ['first', 'First Light', 'Solve your first puzzle', s => s.total >= 1],
+  ['clear', 'Clear Night', 'Solve a puzzle with no mistakes', s => s.flawless >= 1],
+  ['steady', 'Steady Hand', 'Solve 10 puzzles with no mistakes', s => s.flawless >= 10],
+  ['meteor', 'Shooting Star', 'Solve a puzzle in under 5 minutes', s => s.fastest > 0 && s.fastest < 300000],
+  ['gazer', 'Stargazer', 'Light 12 constellations', s => s.lit >= 12],
+  ['sky', 'The Whole Sky', 'Light all 88 constellations', s => s.lit >= NLEVELS],
+  ['seven', 'Seven Nights', 'Solve the daily puzzle 7 days in a row', s => s.bestRun >= 7],
+  ['moon', 'Lunar Month', 'Solve 28 daily puzzles', s => s.dailies >= 28],
+  ['deep', 'Deep Sky', 'Solve an Expert puzzle', s => s.expert >= 1],
+  ['argo', 'The Ship Sails', 'Solve Argo Navis', s => s.argo]
+];
+function achCheck() { // returns names of achievements earned just now
+  progress.ach = isObj(progress.ach) ? progress.ach : {}; const s = statsSummary(), out = [];
+  for (const a of ACH) if (!progress.ach[a[0]] && a[3](s)) { progress.ach[a[0]] = todayKey(); out.push(a[1]); }
+  return out;
+}
+
+// ---- screens
+function pageHeader(title, sub) {
+  const { W, safeT } = layout;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; ctx.fillText(title, 20 + HX, safeT + 40);
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; fitText(sub, 20 + HX, safeT + 60, W - 40 - HX - 60);
+  ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('Back', W - 20, safeT + 40);
+  mapButtons = [{ x: W - 80, y: safeT + 14, w: 70, h: 37, act: 'title' }];
+}
+function spinner(cx, cy, r, t) { for (let k = 0; k < 8; k++) { const a = t * 3 + k * 0.785; ctx.globalAlpha = 0.2 + 0.8 * (k / 7); ctx.fillStyle = P.gold; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 2.2, 0, 6.28); ctx.fill(); } ctx.globalAlpha = 1; }
+function card(x, y, w, h, on) {
+  ctx.fillStyle = 'rgba(8,12,28,0.82)'; roundRect(x, y, w, h, 14); ctx.fill();
+  ctx.fillStyle = on ? 'rgba(216,178,92,0.12)' : 'rgba(95,227,255,0.06)'; roundRect(x, y, w, h, 14); ctx.fill();
+  ctx.strokeStyle = on ? 'rgba(216,178,92,0.6)' : 'rgba(95,227,255,0.3)'; ctx.lineWidth = 1; roundRect(x, y, w, h, 14); ctx.stroke();
+}
+function drawFree(t) {
+  const { W, H, safeT, safeB } = layout;
+  pageHeader('Free play', 'A fresh puzzle every time. Always free.');
+  const bw = Math.min(400, W - 40), x = (W - bw) / 2; let y = safeT + 84;
+  const sv = loadFreeSave(), rows = (progress.stats && progress.stats.rows) || {};
+  if (sv) { button(x, y, bw, 48, `Continue your ${sv.diff} puzzle`, true); mapButtons.push({ x, y, w: bw, h: 48, act: 'freecont' }); y += 60; }
+  const ch = Math.max(56, Math.min(70, (H - safeB - y - 70) / 4 - 10));
+  for (const d of DIFFS) {
+    const busy = FREE.busy === d, r = rows['free.' + d];
+    card(x, y, bw, ch, busy);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = P.ink; ctx.font = `600 20px ${SERIF}`; ctx.fillText(d, x + 16, y + ch / 2 - 3);
+    ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; fitText(busy ? 'Finding a fresh puzzle…' : FREE_DESC[d], x + 16, y + ch / 2 + 15, bw - 32 - 70);
+    ctx.textAlign = 'right';
+    if (busy) spinner(x + bw - 34, y + ch / 2, 10, t);
+    else if (r && r.n) { ctx.fillStyle = P.gold; ctx.font = `12px ${SANS}`; ctx.fillText(`best ${fmtT(r.best)}`, x + bw - 14, y + ch / 2 - 3); ctx.fillStyle = P.dim; ctx.fillText(`${r.n} solved`, x + bw - 14, y + ch / 2 + 14); }
+    mapButtons.push({ x, y, w: bw, h: ch, act: 'freego', diff: d });
+    y += ch + 10;
+  }
+  ctx.textAlign = 'center'; ctx.fillStyle = P.dim; ctx.font = `italic 12px ${SERIF}`;
+  y = wrapText('Levels come from the solving steps a puzzle needs, not from how many numbers it starts with.', W / 2, y + 12, bw - 20, 16);
+  if (sv) { ctx.font = `12px ${SANS}`; wrapText('Starting a new puzzle replaces the one in progress. Your story puzzle is kept apart.', W / 2, y + 4, bw - 20, 16); }
+}
+function drawDaily(t) {
+  const { W, H, safeT, safeB } = layout;
+  pageHeader('Daily puzzle', 'The same puzzle for everyone today');
+  const k = todayKey(), tn = dayNum(k), recs = DAILY.recs(), rec = recs[k], sv = loadDailySave(k);
+  // v1.3: short landscape screens put today's card on the left and the calendar on the right
+  const side = H < 560 && W >= 700, colW = side ? Math.min(400, (W - 72) / 2) : Math.min(400, W - 40);
+  const LC = side ? W / 2 - colW / 2 - 12 : W / 2, RC = side ? W / 2 + colW / 2 + 12 : W / 2;
+  const bw = colW, x = LC - bw / 2; let y = safeT + (side ? 96 : 84);
+  card(x, y, bw, 128, false);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = P.gold; ctx.font = `600 20px ${SERIF}`; ctx.fillText(dateLong(k), LC, y + 30);
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; ctx.fillText(`${DAILY.diff(k)}  ·  ${SKY.C[DAILY.abbr(k)].name}`, LC, y + 50);
+  const label = DAILY.busy === k ? 'Getting today’s puzzle…' : sv ? 'Continue today’s puzzle' : rec ? `Solved in ${fmtT(rec.t)} · play again` : 'Play today’s puzzle';
+  button(x + 16, y + 64, bw - 32, 48, label, !rec || !!sv); mapButtons.push({ x: x + 16, y: y + 64, w: bw - 32, h: 48, act: 'dailyday', date: k });
+  y += 146;
+  const run = DAILY.streak(), best = Math.max(progress.dailyBest || 0, run);
+  ctx.fillStyle = run ? P.gold : P.dim; ctx.font = run ? `600 14px ${SANS}` : `13px ${SANS}`;
+  fitText(run ? `★ ${run} ${run === 1 ? 'day' : 'days'} in a row${best > run ? `  ·  best ${best}` : ''}` : best ? `Best run: ${best} ${best === 1 ? 'day' : 'days'}. Any day is a good day to start again.` : 'Solve a daily puzzle on its own day to start a run of stars.', LC, y, bw);
+  y += 22;
+  if (side) y = safeT + 64;
+  // month calendar
+  const now = new Date(tn * 86400000), curM = now.getUTCFullYear() * 12 + now.getUTCMonth();
+  const firstM = 2026 * 12 + 11;
+  if (calM === null || calM > curM) calM = curM; if (calM < firstM) calM = firstM;
+  const yy = Math.floor(calM / 12), mm = calM % 12;
+  const cw = Math.min(54, bw / 7), gx = RC - cw * 7 / 2;
+  const rowsN = Math.ceil((new Date(Date.UTC(yy, mm, 1)).getUTCDay() + new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate()) / 7);
+  const chh = Math.max(side ? 24 : 30, Math.min(cw * 0.86, (H - safeB - y - (side ? 66 : 76)) / rowsN));
+  ctx.fillStyle = P.ink; ctx.font = `600 16px ${SERIF}`; ctx.fillText(`${MONTHS[mm]} ${yy}`, RC, y + 16);
+  ctx.font = `600 20px ${SANS}`;
+  if (calM > firstM) { ctx.fillStyle = P.gold; ctx.fillText('‹', gx + cw / 2, y + 17); mapButtons.push({ x: gx - 6, y: y - 6, w: cw + 12, h: 32, act: 'calprev' }); }
+  if (calM < curM) { ctx.fillStyle = P.gold; ctx.fillText('›', gx + cw * 6.5, y + 17); mapButtons.push({ x: gx + cw * 6 - 6, y: y - 6, w: cw + 12, h: 32, act: 'calnext' }); }
+  y += side ? 30 : 34; ctx.fillStyle = P.dim; ctx.font = `11px ${SANS}`;
+  'SMTWTFS'.split('').forEach((c, i) => ctx.fillText(c, gx + cw * i + cw / 2, y));
+  y += 8;
+  const first = new Date(Date.UTC(yy, mm, 1)), off = first.getUTCDay(), days = new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate(), saves = dailySaves();
+  ctx.textBaseline = 'middle';
+  for (let d = 1; d <= days; d++) {
+    const key = `${yy}-${pad2(mm + 1)}-${pad2(d)}`, n = dayNum(key), slot = off + d - 1, cx = gx + (slot % 7) * cw + cw / 2, cy = y + Math.floor(slot / 7) * chh + chh / 2;
+    const future = n > tn, early = n < LAUNCH_DAY, r = recs[key];
+    if (r) { ctx.fillStyle = P.gold; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(cx, cy, Math.min(cw, chh) * 0.38, 0, 6.28); ctx.fill(); ctx.globalAlpha = 1; }
+    if (n === tn) { ctx.strokeStyle = P.cyan; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, Math.min(cw, chh) * 0.4, 0, 6.28); ctx.stroke(); }
+    ctx.fillStyle = r ? P.bg : future || early ? 'rgba(238,242,255,0.22)' : P.ink; ctx.font = `${r ? 700 : 500} 14px ${SANS}`; ctx.fillText(d, cx, cy + 1);
+    if (!r && saves[key]) { ctx.fillStyle = P.cyan; ctx.beginPath(); ctx.arc(cx, cy + Math.min(11, chh / 2 - 2), 2, 0, 6.28); ctx.fill(); }
+    if (!future && !early) mapButtons.push({ x: cx - cw / 2, y: cy - chh / 2, w: cw, h: chh, act: 'dailyday', date: key });
+  }
+  ctx.textBaseline = 'alphabetic'; y += rowsN * chh + 18;
+  ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; ctx.fillText('Gold = solved    • = started    Tap a past day to play it', RC, Math.min(y, H - safeB - 8));
+}
+let statsScroll = 0;
+function drawStats(t) {
+  const { W, H, safeT, safeB } = layout;
+  pageHeader('Stats', 'Kept on this phone only');
+  statsInit();
+  const top = safeT + 76, bw = Math.min(420, W - 32), x = (W - bw) / 2, s = statsSummary(), rows = progress.stats.rows;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, H - top - safeB); ctx.clip();
+  let y = top + 8 - statsScroll;
+  const tiles = [[fmt(s.total), 'puzzles solved'], [`${s.lit} / ${NLEVELS}`, 'constellations lit'], [fmt(s.flawless), 'no-mistake wins'], [`${DAILY.streak()}`, `daily run · best ${Math.max(s.bestRun, DAILY.streak())}`]];
+  const tw = (bw - 10) / 2;
+  tiles.forEach(([v, l], i) => { const tx = x + (i % 2) * (tw + 10), ty = y + Math.floor(i / 2) * 74; card(tx, ty, tw, 64, false); ctx.textAlign = 'center'; ctx.fillStyle = P.gold; ctx.font = `700 22px ${SANS}`; ctx.fillText(v, tx + tw / 2, ty + 30); ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; fitText(l, tx + tw / 2, ty + 50, tw - 12); });
+  y += 168;
+  const table = (title, list) => {
+    ctx.textAlign = 'left'; ctx.fillStyle = P.ink; ctx.font = `600 17px ${SERIF}`; ctx.fillText(title, x + 4, y); y += 10;
+    const c1 = x + bw * 0.42, c2 = x + bw * 0.66, c3 = x + bw - 8;
+    ctx.fillStyle = P.dim; ctx.font = `11px ${SANS}`; ctx.textAlign = 'right'; ctx.fillText('solved', c1, y + 10); ctx.fillText('best', c2, y + 10); ctx.fillText('average', c3, y + 10); y += 16;
+    for (const [label, key] of list) {
+      const r = rows[key] || { n: 0, tn: 0, tt: 0, best: 0 };
+      ctx.fillStyle = 'rgba(238,242,255,0.06)'; ctx.fillRect(x, y + 4, bw, 1);
+      ctx.textAlign = 'left'; ctx.fillStyle = P.ink; ctx.font = `14px ${SANS}`; ctx.fillText(label, x + 4, y + 24);
+      ctx.textAlign = 'right'; ctx.fillText(fmt(r.n), c1, y + 24); ctx.fillStyle = r.best ? P.gold : P.dim; ctx.fillText(fmtT(r.best), c2, y + 24);
+      ctx.fillStyle = P.dim; ctx.fillText(r.tn ? fmtT(r.tt / r.tn) : '—', c3, y + 24); y += 32;
+    }
+    y += 22;
+  };
+  table('Story', [['Easy', 'story.Easy'], ['Medium', 'story.Medium'], ['Hard', 'story.Hard'], ['Legend', 'story.Legend']]);
+  table('Free play', DIFFS.map(d => [d, 'free.' + d]));
+  table('Daily puzzle', [['All days', 'daily']]);
+  ctx.textAlign = 'center'; ctx.fillStyle = P.dim; ctx.font = `italic 12px ${SERIF}`; y = wrapText('Averages and no-mistake wins count from version 1.3 on.', W / 2, y - 8, bw, 16) + 18;
+  ctx.textAlign = 'left'; ctx.fillStyle = P.ink; ctx.font = `600 17px ${SERIF}`; ctx.fillText('Achievements', x + 4, y); y += 14;
+  const got = progress.ach || {};
+  for (const a of ACH) {
+    const on = !!got[a[0]];
+    card(x, y, bw, 52, on);
+    spark(x + 26, y + 26, 11, on ? 1 : 0.25, on ? P.gold : P.ink);
+    ctx.textAlign = 'left'; ctx.fillStyle = on ? P.gold : P.ink; ctx.globalAlpha = on ? 1 : 0.7; ctx.font = `600 15px ${SERIF}`; ctx.fillText(a[1], x + 48, y + 22);
+    ctx.fillStyle = P.dim; ctx.font = `12px ${SANS}`; fitText(a[2], x + 48, y + 40, bw - 60); ctx.globalAlpha = 1;
+    y += 60;
+  }
+  const contentH = y + statsScroll - top + 20;
+  ctx.restore();
+  statsScroll = Math.max(0, Math.min(statsScroll, contentH - (H - top - safeB)));
+}
+function homeOf() { return G && G.mode === 'free' ? 'free' : G && G.mode === 'daily' ? 'daily' : 'title'; } // Pause/Back from a free or daily puzzle returns to its own page
 function appBack() {
   // returns true when the press was used inside the game; false = home screen (the next Back press leaves)
   if (BUG.isOpen()) { BUG.close(); return true; }
-  if (view === 'play') { save(); view = 'title'; }
+  if (view === 'play') { save(); view = homeOf(); }
+  else if (view === 'free' || view === 'daily' || view === 'stats') { FREE.cancel(); DAILY.cancel(); view = 'title'; }
+  else if (view === 'win' && G && G.mode !== 'story') view = homeOf();
   else if (view === 'boards' || view === 'unlock') { if (view === 'unlock' && unlockFrom === 'boards') view = 'boards'; else view = shopBack === 'win' ? 'map' : (shopBack || 'title'); unlockFrom = ''; }
   else if (view === 'map' || view === 'win') view = 'title';
   else return false;
@@ -1673,4 +2091,6 @@ requestAnimationFrame(frame);
 // deep link for a "5-minute reset" (e.g. from Night List): index.html?one or #one opens one puzzle
 if (/[?&#]one\b/.test(location.search + location.hash)) act({ act: 'one' });
 SHOP.init().catch(() => {});
+statsInit();
+setTimeout(() => { try { DAILY.prefetch(); FREE.refill(); } catch (e) {} }, 4000); // ready-made puzzles, made quietly in the background
 })();
