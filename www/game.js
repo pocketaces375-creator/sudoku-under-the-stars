@@ -980,7 +980,7 @@ function drawTitle(t) {
   const { W, H, safeB } = layout;
   // v1.2.7: the words under the constellation are placed from the top of the buttons, so they can never slide under them
   // (tall phones with a bottom bar cut off the meteor-shower line in 1.2.6). The constellation shrinks if room is short.
-  const bw = Math.min(320, W - 48), by = H - safeB - 150;
+  const bw = Math.min(320, W - 48), by = H - safeB - 172; // v1.2.11: 22 px more room for the Report a bug line
   const sv = loadSave(), hasCont = !!(sv && levelOpen(sv.level));
   const btnTop = hasCont ? by - 58 : by;
   const sh = showerToday();
@@ -1016,6 +1016,7 @@ function drawTitle(t) {
   button((W - bw) / 2, by + 60, hw, 40, progress.sound ? 'Sound on' : 'Sound off', false); mapButtons.push({ x: (W - bw) / 2, y: by + 60, w: hw, h: 40, act: 'sound' });
   button((W - bw) / 2 + hw + 10, by + 60, hw, 40, 'Boards', false); mapButtons.push({ x: (W - bw) / 2 + hw + 10, y: by + 60, w: hw, h: 40, act: 'boards' });
   ctx.textAlign = 'center'; ctx.fillStyle = P.gold; ctx.font = `italic 14px ${SERIF}`; ctx.fillText('Get the Large Print Sudoku book ↗', W / 2, by + 128); mapButtons.push({ x: (W - bw) / 2, y: by + 108, w: bw, h: 30, act: 'book' });
+  ctx.fillStyle = 'rgba(238,242,255,0.55)'; ctx.font = `13px ${SANS}`; ctx.fillText('Report a bug', W / 2, by + 156); mapButtons.push({ x: (W - 160) / 2, y: by + 140, w: 160, h: 26, act: 'bug' });
 }
 function drawMap(t) {
   const { W, H, safeT, safeB } = layout;
@@ -1526,6 +1527,7 @@ function act(b) {
   else if (b.act === 'map') { view = 'map'; }
   else if (b.act === 'title') { view = 'title'; }
   else if (b.act === 'share') { SHARE.go(); }
+  else if (b.act === 'bug') { BUG.open(); }
   else if (b.act === 'book') { window.location.href = 'https://www.amazon.com/dp/B0HJT7T3L9'; }
   else if (b.act === 'sound') { progress.sound = !progress.sound; store.set('sus.progress', progress); }
   else if (b.act === 'level') { newGame(b.level); view = 'play'; }
@@ -1557,8 +1559,69 @@ window.addEventListener('orientationchange', () => { setTimeout(resize, 150); se
 if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(resize, 100));
 // Android Back: step out of the screen (a puzzle is saved and goes to the home screen, like Pause) instead of closing the game.
 // Only on the home screen does a second Back press leave.
+// ---------------- report a bug (v1.2.11) ----------------
+// Opens the player's own email app with a pre-filled message. The app itself sends nothing, so "no data collected" stays true.
+const APP_VERSION = '1.2.11';
+const SUPPORT_EMAIL = 'facetofate@hotmail.com';
+const BUG = (() => {
+  let box = null;
+  function info() {
+    const ua = navigator.userAgent || ''; let os = 'unknown', dev = '';
+    let m = ua.match(/Android ([\d.]+);\s*([^;)]+)?/); if (m) { os = 'Android ' + m[1]; dev = (m[2] || '').replace(/ Build.*$/, '').trim(); }
+    m = ua.match(/(iPhone|iPad|iPod).*?OS ([\d_]+)/); if (m) { os = 'iOS ' + m[2].replace(/_/g, '.'); dev = m[1]; }
+    else if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) { os = 'iPadOS'; dev = 'iPad'; }
+    let plat = 'web'; try { const C = window.Capacitor; if (C && C.getPlatform) plat = C.getPlatform(); } catch (e) {}
+    if (dev === 'K') dev = ''; return { os, dev: dev || 'not shown', plat };
+  }
+  function mail() {
+    const d = info(), subject = 'Bug report: Sudoku Under the Stars v' + APP_VERSION;
+    const body = 'What happened?\n\n\nWhat did you expect to happen?\n\n\nSteps to make it happen again (if you know them):\n\n\n---\nApp: Sudoku Under the Stars v' + APP_VERSION + '\nPlatform: ' + d.plat + '\nOS: ' + d.os + '\nDevice: ' + d.dev + '\n';
+    return { subject, body, href: 'mailto:' + SUPPORT_EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body) };
+  }
+  function el(tag, css, text) { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text) e.textContent = text; return e; }
+  const BTN = 'display:block;width:100%;box-sizing:border-box;margin-top:10px;padding:13px 14px;border-radius:12px;font:600 16px ' + SANS + ';cursor:pointer;';
+  function btn(label, primary, fn) {
+    const b = el('button', BTN + (primary ? 'background:' + P.gold + ';color:' + P.bg + ';border:0;' : 'background:rgba(238,242,255,0.07);color:' + P.ink + ';border:1px solid rgba(238,242,255,0.18);'), label);
+    b.onclick = (e) => { e.stopPropagation(); SFX.tap(); fn(); }; return b;
+  }
+  function copy(t, b) {
+    const ok = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy address'; }, 1800); };
+    const old = () => { const a = el('textarea', 'position:fixed;opacity:0;'); a.value = t; document.body.appendChild(a); a.select(); let r = false; try { r = document.execCommand('copy'); } catch (e) {} a.remove(); if (r) ok(); else b.textContent = 'Press and hold the address'; };
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(ok, old); return; } } catch (e) {}
+    old();
+  }
+  function show(fallback) {
+    close();
+    box = el('div', 'position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(3,6,14,0.72);touch-action:auto;');
+    box.id = 'bugbox';
+    const t0 = Date.now(); // the tap that opened the box also fires a click on it: ignore backdrop clicks for a moment
+    box.onclick = (e) => { if (e.target === box && Date.now() - t0 > 500) close(); };
+    const card = el('div', 'width:100%;max-width:340px;box-sizing:border-box;padding:22px 20px 18px;border-radius:16px;background:rgba(8,12,28,0.96);border:1px solid rgba(216,178,92,0.35);color:' + P.ink + ';text-align:center;font:15px/1.45 ' + SANS + ';user-select:text;-webkit-user-select:text;');
+    card.appendChild(el('div', 'font:600 24px ' + SERIF + ';color:' + P.gold + ';margin-bottom:10px;', 'Report a bug'));
+    if (!fallback) {
+      card.appendChild(el('div', 'margin-bottom:6px;', 'This opens your email app with a message to us, already filled in with the app version and your device type. You can read and change it first. Nothing is sent unless you press send.'));
+      card.appendChild(btn('Open email app', true, launch));
+    } else card.appendChild(el('div', 'margin-bottom:8px;', 'No email app opened? Write to us at:'));
+    const addr = el('div', 'margin:12px 0 2px;font:600 17px ' + SANS + ';color:' + P.gold + ';word-break:break-all;user-select:all;-webkit-user-select:all;', SUPPORT_EMAIL); addr.id = 'bugaddr';
+    card.appendChild(addr);
+    if (fallback) card.appendChild(el('div', 'font-size:13px;color:rgba(238,242,255,0.6);', 'Please say what happened, and include: Sudoku Under the Stars v' + APP_VERSION + ', ' + info().os + '.'));
+    const cb = btn('Copy address', false, () => copy(SUPPORT_EMAIL, cb)); card.appendChild(cb);
+    card.appendChild(btn('Close', false, close));
+    box.appendChild(card); document.body.appendChild(box);
+  }
+  function launch() {
+    let left = false; const hide = () => { left = true; };
+    document.addEventListener('visibilitychange', hide, { once: true }); window.addEventListener('blur', hide, { once: true });
+    try { window.location.href = mail().href; } catch (e) {}
+    setTimeout(() => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('blur', hide); if (!left) show(true); else close(); }, 1500);
+  }
+  function close() { if (box) { box.remove(); box = null; } }
+  return { open: () => show(false), close, isOpen: () => !!box, mail, info };
+})();
+window.__bug = BUG;
 function appBack() {
   // returns true when the press was used inside the game; false = home screen (the next Back press leaves)
+  if (BUG.isOpen()) { BUG.close(); return true; }
   if (view === 'play') { save(); view = 'title'; }
   else if (view === 'boards' || view === 'unlock') { if (view === 'unlock' && unlockFrom === 'boards') view = 'boards'; else view = shopBack === 'win' ? 'map' : (shopBack || 'title'); unlockFrom = ''; }
   else if (view === 'map' || view === 'win') view = 'title';
