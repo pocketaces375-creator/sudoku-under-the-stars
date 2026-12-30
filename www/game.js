@@ -428,7 +428,7 @@ function newGame(level) {
   };
   store.set('sus.save', serialize());
 }
-function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + (Date.now() - g.started), fact: g.fact, board: curBoard.id }; }
+function serialize() { const g = G; return { level: g.level, grid: g.grid, notes: g.notes, wrong: g.wrong, score: g.score, combo: g.combo, mistakes: g.mistakes, hints: g.hints, unitsDone: [...g.unitsDone], elapsed: g.elapsed + ((clockPausedAt || Date.now()) - g.started), fact: g.fact, board: curBoard.id }; }
 // A saved game is only used if it is complete and sane; anything else is ignored (the player just starts fresh).
 function loadSave() {
   const sv = store.get('sus.save', null);
@@ -446,7 +446,7 @@ function resume(sv) {
     G.grid[k] = sv.grid[k]; G.notes[k] = G.grid[k] ? 0 : sv.notes[k]; G.wrong[k] = !!G.grid[k] && G.grid[k] !== G.solution[k];
   }
   G.score = num(sv.score); G.combo = Math.min(8, num(sv.combo)); G.mistakes = num(sv.mistakes); G.hints = num(sv.hints);
-  G.elapsed = num(sv.elapsed); G.started = Date.now(); if (typeof sv.fact === 'string' && sv.fact) G.fact = sv.fact;
+  G.elapsed = num(sv.elapsed); G.started = Date.now(); clockPausedAt = 0; if (typeof sv.fact === 'string' && sv.fact) G.fact = sv.fact;
   G.unitsDone = new Set(); for (let r = 0; r < 9; r++) for (const u of ['r' + r, 'c' + r, 'b' + r]) if (unitComplete(u)) G.unitsDone.add(u);
   G.lit = G.unitsDone.size;
   if (G.grid.every((v, k) => v === G.solution[k])) { const e = G.puzzle.findIndex(v => !v); if (e >= 0) G.grid[e] = 0; } // never resume into an already-finished board
@@ -646,10 +646,10 @@ function drawHeader() {
   const { W, header, safeT } = layout;
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = P.ink; ctx.font = `600 20px ${SERIF}`; ctx.textAlign = 'left';
-  ctx.fillText(G.name, layout.pad + 2, safeT + 30);
+  ctx.fillText(G.name, layout.pad + 2 + HX, safeT + 30);
   ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`;
-  { const sub = `${G.meaning}  ·  ${G.level} of ${NLEVELS}  ·  ${G.tier}`, room = W - layout.pad * 2 - 4 - 66; // keep clear of 'combo ×1' on the right (320-wide phones ran them together)
-    ctx.fillText(ctx.measureText(sub).width <= room ? sub : `${G.level} of ${NLEVELS}  ·  ${G.tier}`, layout.pad + 2, safeT + 49); }
+  { const sub = `${G.meaning}  ·  ${G.level} of ${NLEVELS}  ·  ${G.tier}`, room = W - layout.pad * 2 - 4 - 66 - HX; // keep clear of 'combo ×1' on the right (320-wide phones ran them together)
+    ctx.fillText(ctx.measureText(sub).width <= room ? sub : `${G.level} of ${NLEVELS}  ·  ${G.tier}`, layout.pad + 2 + HX, safeT + 49); }
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `700 24px ${SANS}`;
   ctx.fillText(fmt(G.score), W - layout.pad - 2, safeT + 32);
   ctx.fillStyle = G.combo > 1 ? P.cyan : P.dim; ctx.font = `12px ${SANS}`;
@@ -976,6 +976,11 @@ function wrapText(text, x, y, maxW, lh) {
 
 // ---------------- title & map ----------------
 let titleSky = null, mapScroll = 0, mapButtons = [];
+// v1.2.12: the small round "?" in the top-left corner of every screen (puzzle too) opens Report a bug. Left-side header text sits HX px to its right.
+const HX = 44;
+let clockPausedAt = 0;
+function clockPause() { if (!clockPausedAt && typeof G !== 'undefined' && G && view === 'play') clockPausedAt = Date.now(); }
+function clockResume() { if (clockPausedAt) { if (G) G.started += Date.now() - clockPausedAt; clockPausedAt = 0; } }
 function drawTitle(t) {
   const { W, H, safeB } = layout;
   // v1.2.7: the words under the constellation are placed from the top of the buttons, so they can never slide under them
@@ -1021,8 +1026,8 @@ function drawTitle(t) {
 function drawMap(t) {
   const { W, H, safeT, safeB } = layout;
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; ctx.fillText('Star map', 20, safeT + 40);
-  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; const done = Object.keys(progress.done).length; ctx.fillText(`${done} of ${NLEVELS} constellations solved`, 20, safeT + 60);
+  ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; ctx.fillText('Star map', 20 + HX, safeT + 40);
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; const done = Object.keys(progress.done).length; ctx.fillText(`${done} of ${NLEVELS} constellations solved`, 20 + HX, safeT + 60);
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.fillText('Back', W - 20, safeT + 40);
   mapButtons = [{ x: W - 80, y: safeT + 14, w: 70, h: 37, act: 'title' }]; // Back and Boards tap zones touch but no longer overlap (were 6 px over each other)
   ctx.fillText('Boards', W - 20, safeT + 62); mapButtons.push({ x: W - 90, y: safeT + 51, w: 80, h: 26, act: 'boards' });
@@ -1100,8 +1105,8 @@ function drawBoardPreview(b, x, y, size) {
 function shopHeader(title, sub) {
   const { W, safeT } = layout;
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; ctx.fillText(title, 20, safeT + 40);
-  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; ctx.fillText(sub, 20, safeT + 60);
+  ctx.fillStyle = P.ink; ctx.font = `600 24px ${SERIF}`; { const room = W - 20 - HX - 70; if (ctx.measureText(title).width > room) ctx.font = `600 ${Math.max(15, Math.floor(24 * room / ctx.measureText(title).width))}px ${SERIF}`; } ctx.fillText(title, 20 + HX, safeT + 40);
+  ctx.fillStyle = P.dim; ctx.font = `13px ${SANS}`; { const room = W - 20 - HX - 8; if (ctx.measureText(sub).width > room) ctx.font = `${Math.max(10, Math.floor(13 * room / ctx.measureText(sub).width))}px ${SANS}`; } ctx.fillText(sub, 20 + HX, safeT + 60);
   ctx.textAlign = 'right'; ctx.fillStyle = P.gold; ctx.font = `13px ${SANS}`; ctx.fillText('Back', W - 20, safeT + 40);
   mapButtons = [{ x: W - 80, y: safeT + 16, w: 70, h: 36, act: 'back' }];
 }
@@ -1465,7 +1470,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; const t = now / 1000;
   ctx.save();
   if (shake > 0) { ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= 0.86; if (shake < 0.3) shake = 0; }
-  drawSky(dt, t);
+  drawSky(dt, t); HELP.sync();
   if (view === 'title') drawTitle(t);
   else if (view === 'map') drawMap(t);
   else if (view === 'boards') drawBoards(t);
@@ -1561,7 +1566,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
 // Only on the home screen does a second Back press leave.
 // ---------------- report a bug (v1.2.11) ----------------
 // Opens the player's own email app with a pre-filled message. The app itself sends nothing, so "no data collected" stays true.
-const APP_VERSION = '1.2.11';
+const APP_VERSION = '1.2.12';
 const SUPPORT_EMAIL = 'facetofate@hotmail.com';
 const BUG = (() => {
   let box = null;
@@ -1591,7 +1596,7 @@ const BUG = (() => {
     old();
   }
   function show(fallback) {
-    close();
+    close(); clockPause(); // a puzzle's clock stands still while this is open (and while the email app is up)
     box = el('div', 'position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(3,6,14,0.72);touch-action:auto;');
     box.id = 'bugbox';
     const t0 = Date.now(); // the tap that opened the box also fires a click on it: ignore backdrop clicks for a moment
@@ -1615,10 +1620,23 @@ const BUG = (() => {
     try { window.location.href = mail().href; } catch (e) {}
     setTimeout(() => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('blur', hide); if (!left) show(true); else close(); }, 1500);
   }
-  function close() { if (box) { box.remove(); box = null; } }
+  function close() { if (box) { box.remove(); box = null; if (!document.hidden) clockResume(); } }
   return { open: () => show(false), close, isOpen: () => !!box, mail, info };
 })();
 window.__bug = BUG;
+const HELP = (() => {
+  const b = document.createElement('button'); b.id = 'helpbtn'; b.type = 'button';
+  b.setAttribute('aria-label', 'Help and report a bug');
+  b.style.cssText = 'position:fixed;z-index:40;top:calc(var(--sat) + 5px);left:calc(env(safe-area-inset-left, 0px) + 4px);width:48px;height:48px;margin:0;padding:0;border:0;background:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;';
+  const c = document.createElement('span');
+  c.style.cssText = 'display:block;box-sizing:border-box;width:26px;height:26px;border-radius:50%;border:1px solid rgba(216,178,92,0.45);background:rgba(8,12,28,0.35);color:rgba(238,242,255,0.62);font:600 15px/24px ' + SANS + ';text-align:center;pointer-events:none;';
+  c.textContent = '?'; b.appendChild(c);
+  b.addEventListener('pointerdown', e => e.stopPropagation());
+  b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); audio(); SFX.tap(); BUG.open(); });
+  document.body.appendChild(b);
+  let shown = true;
+  return { sync() { const want = view !== 'win'; if (want !== shown) { shown = want; b.style.display = want ? 'flex' : 'none'; } } };
+})();
 function appBack() {
   // returns true when the press was used inside the game; false = home screen (the next Back press leaves)
   if (BUG.isOpen()) { BUG.close(); return true; }
@@ -1641,10 +1659,9 @@ try {
   });
 } catch (e) {}
 // The clock stops while the app is in the background and picks up again when it comes back.
-let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { save(); hiddenAt = Date.now(); }
-  else { if (hiddenAt && G && view === 'play') G.started += Date.now() - hiddenAt; hiddenAt = 0; lastT = performance.now(); SHOP.resync(); }
+  if (document.hidden) { clockPause(); save(); }
+  else { if (!BUG.isOpen()) clockResume(); lastT = performance.now(); SHOP.resync(); }
 });
 window.addEventListener('pagehide', save);
 
